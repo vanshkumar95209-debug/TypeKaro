@@ -1,0 +1,179 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCarColor(color) {
+      return color is string && color in ['crimson', 'amber', 'cobalt', 'emerald', 'ivory'];
+    }
+
+    function isValidMode(mode) {
+      return mode is string && mode in ['racing', 'meteor', 'sprint', 'test'];
+    }
+
+    function isValidDifficulty(diff) {
+      return diff is string && diff in ['beginner', 'intermediate', 'pro'];
+    }
+
+    function isValidLessonsArray(arr) {
+      return arr is list
+        && arr.size() <= 20
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 40));
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'bestWpm', 'avgAccuracy',
+          'totalRaces', 'totalTests', 'completedLessons',
+          'carColor', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'bestWpm', 'avgAccuracy',
+          'totalRaces', 'totalTests', 'completedLessons',
+          'carColor', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string
+        && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.bestWpm is number && data.bestWpm >= 0 && data.bestWpm <= 350
+        && data.avgAccuracy is number && data.avgAccuracy >= 0 && data.avgAccuracy <= 100
+        && data.totalRaces is number && data.totalRaces >= 0 && data.totalRaces <= 1000000
+        && data.totalTests is number && data.totalTests >= 0 && data.totalTests <= 1000000
+        && isValidLessonsArray(data.completedLessons)
+        && isValidCarColor(data.carColor)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: LeaderboardEntry
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'wpm', 'rawWpm', 'accuracy',
+          'score', 'mode', 'difficulty', 'carColor', 'isPublic', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'wpm', 'rawWpm', 'accuracy',
+          'score', 'mode', 'difficulty', 'carColor', 'isPublic', 'createdAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string
+        && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.wpm is number && data.wpm >= 1 && data.wpm <= 300
+        && data.rawWpm is number && data.rawWpm >= 1 && data.rawWpm <= 350
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
+        && data.score is number && data.score >= 0 && data.score <= 1000000
+        && isValidMode(data.mode)
+        && isValidDifficulty(data.difficulty)
+        && isValidCarColor(data.carColor)
+        && data.isPublic is bool && data.isPublic == true
+        && data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    // Validation Blueprint: TestResult
+    function isValidTestResult(data) {
+      return data.keys().hasAll([
+          'uid', 'mode', 'difficulty', 'durationSec',
+          'wpm', 'rawWpm', 'accuracy', 'consistency', 'errors', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'mode', 'difficulty', 'durationSec',
+          'wpm', 'rawWpm', 'accuracy', 'consistency', 'errors', 'createdAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && isValidMode(data.mode)
+        && isValidDifficulty(data.difficulty)
+        && data.durationSec is number && data.durationSec >= 1 && data.durationSec <= 600
+        && data.wpm is number && data.wpm >= 0 && data.wpm <= 350
+        && data.rawWpm is number && data.rawWpm >= 0 && data.rawWpm <= 400
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
+        && data.consistency is number && data.consistency >= 0 && data.consistency <= 100
+        && data.errors is number && data.errors >= 0 && data.errors <= 5000
+        && data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    // Collection 1: Private User Profiles (Owner-Only, No List)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Stats / Profile / Completed Lessons
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'bestWpm', 'avgAccuracy', 'totalRaces',
+            'totalTests', 'completedLessons', 'carColor', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+    }
+
+    // Collection 2: Public Competitive Leaderboard (No PII, Immutable Entries)
+    match /leaderboard/{entryId} {
+      allow get: if isValidId(entryId) && resource.data.isPublic == true;
+      allow list: if resource.data.isPublic == true;
+      allow create: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidLeaderboardEntry(incoming());
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(entryId)
+        && existing().uid == request.auth.uid;
+    }
+
+    // Collection 3: Private Typing Test & Game Telemetry History
+    match /testHistory/{resultId} {
+      allow get: if isSignedIn() && isValidId(resultId) && existing().uid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(resultId)
+        && isValidTestResult(incoming());
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(resultId)
+        && existing().uid == request.auth.uid;
+    }
+  }
+}

@@ -1,0 +1,192 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private player profile tracking personal bests, car color preference, and completed beginner typing lessons.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "bestWpm": {
+          "type": "number"
+        },
+        "avgAccuracy": {
+          "type": "number"
+        },
+        "totalRaces": {
+          "type": "number"
+        },
+        "totalTests": {
+          "type": "number"
+        },
+        "completedLessons": {
+          "type": "array"
+        },
+        "carColor": {
+          "type": "string",
+          "enum": ["crimson", "amber", "cobalt", "emerald", "ivory"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "bestWpm",
+        "avgAccuracy",
+        "totalRaces",
+        "totalTests",
+        "completedLessons",
+        "carColor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public competitive run posted to the global leaderboard without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "wpm": {
+          "type": "number"
+        },
+        "rawWpm": {
+          "type": "number"
+        },
+        "accuracy": {
+          "type": "number"
+        },
+        "score": {
+          "type": "number"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["racing", "meteor", "sprint", "test"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "pro"]
+        },
+        "carColor": {
+          "type": "string",
+          "enum": ["crimson", "amber", "cobalt", "emerald", "ivory"]
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "wpm",
+        "rawWpm",
+        "accuracy",
+        "score",
+        "mode",
+        "difficulty",
+        "carColor",
+        "isPublic",
+        "createdAt"
+      ]
+    },
+    "TestResult": {
+      "title": "TestResult",
+      "description": "Private typing test and arcade session telemetry log owned by the signed-in user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["racing", "meteor", "sprint", "test"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "pro"]
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "wpm": {
+          "type": "number"
+        },
+        "rawWpm": {
+          "type": "number"
+        },
+        "accuracy": {
+          "type": "number"
+        },
+        "consistency": {
+          "type": "number"
+        },
+        "errors": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "mode",
+        "difficulty",
+        "durationSec",
+        "wpm",
+        "rawWpm",
+        "accuracy",
+        "consistency",
+        "errors",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile, stats, and completed beginner course lessons."
+    },
+    "/leaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public competitive leaderboard entries with strict numeric and string bounds."
+    },
+    "/testHistory/{resultId}": {
+      "schema": { "$ref": "#/entities/TestResult" },
+      "description": "Private typing test and game history records scoped strictly to the owning user."
+    }
+  }
+}

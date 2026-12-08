@@ -1,0 +1,6 @@
+{
+  "name": "ApexType",
+  "description": "Competitive typing racing game, arcade challenges, real-time friend multiplayer, typing speed tests with WPM analytics, and beginner touch-typing academy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
