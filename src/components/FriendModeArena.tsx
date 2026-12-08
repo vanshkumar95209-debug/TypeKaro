@@ -14,6 +14,24 @@ import {
 } from 'lucide-react';
 import { BombPass3DStage, TugOfWar3DStage } from './FriendArena3D';
 import { RaceTrackCanvas, type TrackRacer } from './RaceTrackCanvas';
+import {
+  activateRoomRacing,
+  checkCloudOnline,
+  createFriendRoom,
+  defuseAndPassBomb,
+  finishTugByTimeout,
+  joinFriendRoom,
+  leaveFriendRoom,
+  pullTugRope,
+  startFriendMatch,
+  subscribeToFriendRoom,
+  togglePlayerReady,
+  triggerBombExplosion,
+  updateBombTypedText,
+  updateRacePlayerProgress,
+  updateRoomConfig,
+  type CloudFriendRoom,
+} from '../lib/friendRooms';
 import { soundEngine } from '../lib/sound';
 import { useTabEnterRestart } from '../lib/useTabEnterRestart';
 import {
@@ -21,7 +39,7 @@ import {
   type CarColor,
   type Difficulty,
   type FriendGameMode,
-  type RaceRoomState,
+  type RoomPlayer,
 } from '../types/game';
 
 interface FriendModeArenaProps {
@@ -46,20 +64,29 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
   const [selectedDiff, setSelectedDiff] = useState<Difficulty>('intermediate');
   const [selectedMode, setSelectedMode] = useState<FriendGameMode>('race');
   const [connectionState, setConnectionState] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
-  const [room, setRoom] = useState<RaceRoomState | null>(null);
-  const [playerId, setPlayerId] = useState<string>(() => {
+  const [busyAction, setBusyAction] = useState(false);
+
+  const [activeCode, setActiveCode] = useState<string | null>(null);
+  const [cloudRoom, setCloudRoom] = useState<CloudFriendRoom | null>(null);
+  const [players, setPlayers] = useState<RoomPlayer[]>([]);
+
+  const [playerId] = useState<string>(() => {
     try {
-      const saved = sessionStorage.getItem('apextype_player_id');
+      const saved = sessionStorage.getItem('typekaro_player_id') || sessionStorage.getItem('apextype_player_id');
       if (saved) return saved;
       const fresh = `racer_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      sessionStorage.setItem('apextype_player_id', fresh);
+      sessionStorage.setItem('typekaro_player_id', fresh);
       return fresh;
     } catch {
       return `racer_${Date.now()}`;
     }
   });
+
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedState, setCopiedState] = useState<'code' | 'link' | null>(null);
+
+  // Live local clock tick (100ms) for silky countdown, Tug timer, and Bomb fuse
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Active typing states across Race / Tug-of-War / Bomb Pass
   const [typedIndex, setTypedIndex] = useState(0);
@@ -73,111 +100,103 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
   const [bombInput, setBombInput] = useState('');
   const [boomFlash, setBoomFlash] = useState(false);
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimerRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const prevStatusRef = useRef<string | null>(null);
-  const prevBombWordRef = useRef<string>('');
-  const activeRoomCodeRef = useRef<string | null>(null);
+  const prevCountdownRef = useRef<number>(0);
+  const prevBombRoundRef = useRef<number>(0);
+  const prevBoomNameRef = useRef<string>('');
+  const lastProgressSyncRef = useRef<number>(0);
+  const lastBombTypedSyncRef = useRef<number>(0);
+  const handledCountdownEndRef = useRef<number>(0);
+  const handledTugEndRef = useRef<number>(0);
+  const handledBombDeadlineRef = useRef<number>(0);
 
   useEffect(() => {
     setRacerName((prev) => (prev === 'Racer' || !prev.trim() ? defaultName : prev));
   }, [defaultName]);
 
+  // Live Firebase cloud health monitor (works 100% online on Netlify & everywhere!)
   useEffect(() => {
-    activeRoomCodeRef.current = room?.code || null;
-  }, [room?.code]);
+    let active = true;
+    const verify = async () => {
+      const ok = await checkCloudOnline();
+      if (active) setConnectionState(ok ? 'connected' : 'disconnected');
+    };
+    verify();
 
-  const sendPacket = useCallback((payload: Record<string, unknown>) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(payload));
-      return true;
-    }
-    return false;
+    const onOnline = () => {
+      setConnectionState('connecting');
+      verify();
+    };
+    const onOffline = () => setConnectionState('disconnected');
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      active = false;
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, []);
 
-  // Connect WebSocket with auto-reconnect
+  // Subscribe to Firestore room & players subcollection when inside a room
   useEffect(() => {
-    let unmounted = false;
+    if (!activeCode) {
+      setCloudRoom(null);
+      setPlayers([]);
+      return;
+    }
 
-    const connect = () => {
-      if (unmounted) return;
-      setConnectionState('connecting');
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-      wsRef.current = ws;
+    const unsub = subscribeToFriendRoom(activeCode, {
+      onRoom: (nextRoom) => {
+        setCloudRoom(nextRoom);
+        if (nextRoom) setConnectionState('connected');
+      },
+      onPlayers: (nextPlayers) => {
+        setPlayers(nextPlayers);
+      },
+      onError: (msg) => {
+        setErrorMsg(msg);
+      },
+    });
 
-      ws.onopen = () => {
-        if (unmounted) return;
-        setConnectionState('connected');
-        setErrorMsg(null);
-        if (activeRoomCodeRef.current) {
-          ws.send(
-            JSON.stringify({
-              type: 'room:join',
-              code: activeRoomCodeRef.current,
-              playerId,
-              name: racerName,
-              carColor,
-            })
-          );
-        }
-      };
+    return () => unsub();
+  }, [activeCode]);
 
-      ws.onmessage = (event) => {
-        if (unmounted) return;
-        try {
-          const msg = JSON.parse(event.data);
-          if (msg.type === 'room:joined') {
-            setPlayerId(msg.playerId);
-            setRoom(msg.room);
-            setErrorMsg(null);
-          } else if (msg.type === 'room:state') {
-            setRoom(msg.room);
-          } else if (msg.type === 'race:countdown') {
-            soundEngine.playCountdown(false);
-            setRoom((prev) => (prev ? { ...prev, status: 'COUNTDOWN', countdown: msg.countdown } : prev));
-          } else if (msg.type === 'race:started') {
-            soundEngine.playCountdown(true);
-            setRoom(msg.room);
-            window.setTimeout(() => inputRef.current?.focus(), 40);
-          } else if (msg.type === 'bomb:passed') {
-            soundEngine.playWordBoost();
-          } else if (msg.type === 'bomb:boom') {
-            soundEngine.playError();
-            setBoomFlash(true);
-            window.setTimeout(() => setBoomFlash(false), 550);
-          } else if (msg.type === 'room:error') {
-            setErrorMsg(msg.message || 'Unable to join room.');
-          }
-        } catch {
-          // Ignore invalid JSON
-        }
-      };
-
-      ws.onclose = () => {
-        if (unmounted) return;
-        setConnectionState('disconnected');
-        reconnectTimerRef.current = window.setTimeout(connect, 2200);
-      };
-
-      ws.onerror = () => {};
-    };
-
-    connect();
-
-    return () => {
-      unmounted = true;
-      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
-      wsRef.current?.close();
-    };
-  }, [carColor, playerId, racerName]);
-
-  // Reset local typing state whenever a new match starts or bomb passes
+  // 100ms local timer ticker during COUNTDOWN / RACING
   useEffect(() => {
-    if (!room) return;
-    if (room.status === 'COUNTDOWN' && prevStatusRef.current !== 'COUNTDOWN') {
+    if (!cloudRoom || (cloudRoom.status !== 'COUNTDOWN' && cloudRoom.status !== 'RACING')) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 100);
+    return () => window.clearInterval(id);
+  }, [cloudRoom?.status]);
+
+  const me = useMemo(() => players.find((p) => p.id === playerId) || null, [players, playerId]);
+  const isHost = cloudRoom?.hostId === playerId;
+
+  const countdownNum = useMemo(() => {
+    if (!cloudRoom || cloudRoom.status !== 'COUNTDOWN') return 0;
+    return Math.max(0, Math.ceil((cloudRoom.countdownEndsAtMs - nowMs) / 1000));
+  }, [cloudRoom, nowMs]);
+
+  const tugTimeLeft = useMemo(() => {
+    if (!cloudRoom) return 45;
+    if (cloudRoom.status === 'LOBBY' || cloudRoom.status === 'COUNTDOWN') return 45;
+    if (cloudRoom.status === 'FINISHED') return 0;
+    return Math.max(0, Math.ceil((cloudRoom.tugEndsAtMs - nowMs) / 1000));
+  }, [cloudRoom, nowMs]);
+
+  const bombTimeLeftMs = useMemo(() => {
+    if (!cloudRoom || cloudRoom.gameMode !== 'bomb') return 0;
+    if (cloudRoom.status !== 'RACING') return cloudRoom.bombMaxTimeMs;
+    return Math.max(0, cloudRoom.bombDeadlineMs - nowMs);
+  }, [cloudRoom, nowMs]);
+
+  // Audio & local reset effects on room state transitions
+  useEffect(() => {
+    if (!cloudRoom) return;
+
+    if (cloudRoom.status === 'COUNTDOWN' && prevStatusRef.current !== 'COUNTDOWN') {
       setTypedIndex(0);
       setCurrentInput('');
       setHasError(false);
@@ -188,66 +207,155 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
       setTugWordIdx(0);
       setBombInput('');
     }
-    if (room.status === 'RACING' && prevStatusRef.current !== 'RACING') {
-      window.setTimeout(() => inputRef.current?.focus(), 50);
+    if (cloudRoom.status === 'RACING' && prevStatusRef.current !== 'RACING') {
+      soundEngine.playCountdown(true);
+      window.setTimeout(() => inputRef.current?.focus(), 40);
     }
-    if (room.status === 'FINISHED' && prevStatusRef.current !== 'FINISHED') {
+    if (cloudRoom.status === 'FINISHED' && prevStatusRef.current !== 'FINISHED') {
       soundEngine.playVictory();
     }
-    prevStatusRef.current = room.status;
-  }, [room]);
+    prevStatusRef.current = cloudRoom.status;
+  }, [cloudRoom]);
 
-  // Clear bomb input & refocus when the bomb arrives at you with a new word
+  // Countdown tick sound
   useEffect(() => {
-    if (!room || room.gameMode !== 'bomb') return;
-    if (room.bombWord !== prevBombWordRef.current) {
-      prevBombWordRef.current = room.bombWord || '';
+    if (cloudRoom?.status === 'COUNTDOWN' && countdownNum > 0 && countdownNum !== prevCountdownRef.current) {
+      soundEngine.playCountdown(false);
+    }
+    prevCountdownRef.current = countdownNum;
+  }, [cloudRoom?.status, countdownNum]);
+
+  // Bomb pass / explosion feedback & refocus
+  useEffect(() => {
+    if (!cloudRoom || cloudRoom.gameMode !== 'bomb') return;
+
+    if (cloudRoom.bombRound !== prevBombRoundRef.current) {
+      if (prevBombRoundRef.current > 0 && cloudRoom.bombRound > prevBombRoundRef.current) {
+        if (cloudRoom.bombLastBoomName && cloudRoom.bombLastBoomName !== prevBoomNameRef.current) {
+          soundEngine.playError();
+          setBoomFlash(true);
+          window.setTimeout(() => setBoomFlash(false), 550);
+        } else {
+          soundEngine.playWordBoost();
+        }
+      }
+      prevBombRoundRef.current = cloudRoom.bombRound;
+      prevBoomNameRef.current = cloudRoom.bombLastBoomName;
       setBombInput('');
       setHasError(false);
     }
-    if (room.status === 'RACING' && room.bombHolderId === playerId) {
+
+    if (cloudRoom.status === 'RACING' && cloudRoom.bombHolderId === playerId) {
       window.setTimeout(() => inputRef.current?.focus(), 20);
     }
-  }, [room, playerId]);
+  }, [cloudRoom, playerId]);
 
-  const handleCreateRoom = () => {
+  // Drive authoritative state transitions on timers (Countdown -> Racing, Tug timeout, Bomb explosion)
+  useEffect(() => {
+    if (!cloudRoom || !activeCode) return;
+
+    if (
+      cloudRoom.status === 'COUNTDOWN' &&
+      cloudRoom.countdownEndsAtMs > 0 &&
+      nowMs >= cloudRoom.countdownEndsAtMs &&
+      handledCountdownEndRef.current !== cloudRoom.countdownEndsAtMs
+    ) {
+      if (isHost || nowMs >= cloudRoom.countdownEndsAtMs + 600) {
+        handledCountdownEndRef.current = cloudRoom.countdownEndsAtMs;
+        activateRoomRacing(activeCode).catch(() => {});
+      }
+    }
+
+    if (
+      cloudRoom.status === 'RACING' &&
+      cloudRoom.gameMode === 'tug' &&
+      cloudRoom.tugEndsAtMs > 0 &&
+      nowMs >= cloudRoom.tugEndsAtMs &&
+      handledTugEndRef.current !== cloudRoom.tugEndsAtMs
+    ) {
+      if (isHost || nowMs >= cloudRoom.tugEndsAtMs + 600) {
+        handledTugEndRef.current = cloudRoom.tugEndsAtMs;
+        finishTugByTimeout(activeCode).catch(() => {});
+      }
+    }
+
+    if (
+      cloudRoom.status === 'RACING' &&
+      cloudRoom.gameMode === 'bomb' &&
+      cloudRoom.bombDeadlineMs > 0 &&
+      nowMs >= cloudRoom.bombDeadlineMs &&
+      handledBombDeadlineRef.current !== cloudRoom.bombDeadlineMs
+    ) {
+      if (isHost || cloudRoom.bombHolderId === playerId || nowMs >= cloudRoom.bombDeadlineMs + 500) {
+        handledBombDeadlineRef.current = cloudRoom.bombDeadlineMs;
+        triggerBombExplosion(activeCode, players, cloudRoom.bombDeadlineMs).catch(() => {});
+      }
+    }
+  }, [cloudRoom, activeCode, nowMs, isHost, playerId, players]);
+
+  const handleCreateRoom = async () => {
     setErrorMsg(null);
-    const ok = sendPacket({
-      type: 'room:create',
-      playerId,
-      name: racerName.trim() || 'Racer',
-      difficulty: selectedDiff,
-      gameMode: selectedMode,
-      carColor,
-    });
-    if (!ok) setErrorMsg('Connecting to server... try again.');
+    setBusyAction(true);
+    try {
+      const code = await createFriendRoom({
+        playerId,
+        name: racerName.trim() || 'Racer',
+        carColor,
+        difficulty: selectedDiff,
+        gameMode: selectedMode,
+      });
+      setActiveCode(code);
+      setConnectionState('connected');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to create room.');
+    } finally {
+      setBusyAction(false);
+    }
   };
 
-  const handleJoinRoom = (e: React.FormEvent) => {
+  const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = joinCode.trim().toUpperCase();
-    if (cleaned.length < 4) {
+    const cleaned = joinCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (cleaned.length !== 6) {
       setErrorMsg('Enter a valid 6-character room code.');
       return;
     }
     setErrorMsg(null);
-    const ok = sendPacket({
-      type: 'room:join',
-      code: cleaned,
-      playerId,
-      name: racerName.trim() || 'Challenger',
-      carColor,
-    });
-    if (!ok) setErrorMsg('Connecting to server... try again.');
+    setBusyAction(true);
+    try {
+      const code = await joinFriendRoom({
+        code: cleaned,
+        playerId,
+        name: racerName.trim() || 'Challenger',
+        carColor,
+      });
+      setActiveCode(code);
+      setConnectionState('connected');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to join room.');
+    } finally {
+      setBusyAction(false);
+    }
   };
 
-  const handleLeaveRoom = () => {
-    sendPacket({ type: 'room:leave' });
-    setRoom(null);
+  const handleLeaveRoom = async () => {
+    if (activeCode && cloudRoom) {
+      await leaveFriendRoom(activeCode, playerId, players, cloudRoom.hostId);
+    }
+    setActiveCode(null);
+    setCloudRoom(null);
+    setPlayers([]);
     setTypedIndex(0);
     setCurrentInput('');
     setBombInput('');
   };
+
+  const handleStartMatch = useCallback(() => {
+    if (!activeCode || !cloudRoom) return;
+    startFriendMatch(activeCode, cloudRoom, players).catch((err) => {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not start match.');
+    });
+  }, [activeCode, cloudRoom, players]);
 
   const copyToClipboard = async (text: string, kind: 'code' | 'link') => {
     try {
@@ -259,21 +367,34 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
     }
   };
 
-  const words = useMemo(() => (room?.passage ? room.passage.split(' ') : []), [room?.passage]);
-  const tugWords = useMemo(() => room?.tugWords || [], [room?.tugWords]);
-  const me = useMemo(() => room?.players.find((p) => p.id === playerId) || null, [room?.players, playerId]);
-  const isHost = room?.hostId === playerId;
+  const words = useMemo(() => (cloudRoom?.passage ? cloudRoom.passage.split(' ') : []), [cloudRoom?.passage]);
+  const tugWords = useMemo(() => cloudRoom?.tugWords || [], [cloudRoom?.tugWords]);
+
+  // Smooth local character-by-character progress so your 3D car runs continuously with every letter!
+  const localRaceProgress = useMemo(() => {
+    const passage = cloudRoom?.passage || '';
+    if (!passage.length) return 0;
+    const completedChars =
+      typedIndex > 0 ? words.slice(0, typedIndex).join(' ').length + 1 : 0;
+    const targetWord = words[typedIndex] ?? '';
+    const isLastWord = typedIndex === words.length - 1;
+    const expectedPrefix = isLastWord ? targetWord : `${targetWord} `;
+    let matched = 0;
+    for (let i = 0; i < currentInput.length && i < expectedPrefix.length; i++) {
+      if (currentInput[i] === expectedPrefix[i]) matched += 1;
+      else break;
+    }
+    return Math.min(100, ((completedChars + matched) / passage.length) * 100);
+  }, [cloudRoom?.passage, typedIndex, words, currentInput]);
 
   const { tabArmed } = useTabEnterRestart(
-    () => {
-      sendPacket({ type: 'race:start' });
-    },
-    Boolean(room && isHost && (room.status === 'LOBBY' || room.status === 'FINISHED'))
+    handleStartMatch,
+    Boolean(cloudRoom && isHost && (cloudRoom.status === 'LOBBY' || cloudRoom.status === 'FINISHED'))
   );
 
-  // Handler 1: Turbo Race typing
+  // Handler 1: Turbo Race typing (smooth local motion + throttled Firestore telemetry)
   const handleRaceTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!room || room.status !== 'RACING' || room.gameMode !== 'race') return;
+    if (!cloudRoom || !activeCode || cloudRoom.status !== 'RACING' || cloudRoom.gameMode !== 'race') return;
     if (me?.finishedAt) return;
 
     const val = e.target.value;
@@ -312,24 +433,52 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
       window.setTimeout(() => setBoostActive(false), 380);
       soundEngine.playWordBoost();
 
-      const progress = Math.min(100, (nextIndex / Math.max(1, words.length)) * 100);
-      const elapsedMin = Math.max((Date.now() - (room.startedAt || Date.now())) / 60000, 1 / 60);
-      const typedChars = words.slice(0, nextIndex).join(' ').length;
-      const wpm = Math.max(0, Math.round(typedChars / 5 / elapsedMin));
+      const completedChars = words.slice(0, nextIndex).join(' ').length;
+      const progress = Math.min(100, (completedChars / Math.max(1, cloudRoom.passage.length)) * 100);
+      const finished = nextIndex >= words.length;
+      const elapsedMin = Math.max((Date.now() - (cloudRoom.startedAtMs || Date.now())) / 60000, 1 / 60);
+      const wpm = Math.max(0, Math.round(completedChars / 5 / elapsedMin));
       const accuracy =
         nextTotal > 0 ? Math.max(0, Math.round(((nextTotal - nextErrors) / nextTotal) * 100)) : 100;
 
-      sendPacket({ type: 'race:progress', progress, wpm, accuracy });
-      if (progress >= 100) soundEngine.playVictory();
+      lastProgressSyncRef.current = Date.now();
+      updateRacePlayerProgress(activeCode, playerId, players, {
+        progress: finished ? 100 : progress,
+        wpm,
+        accuracy,
+        finished,
+      }).catch(() => {});
+      if (finished) soundEngine.playVictory();
       return;
     }
 
     setCurrentInput(val);
+
+    // Gentle throttled cloud sync mid-word (at most every 550ms) for live rival updates
+    const now = Date.now();
+    if (now - lastProgressSyncRef.current > 550 && expectedPrefix.startsWith(val)) {
+      lastProgressSyncRef.current = now;
+      const completedChars =
+        typedIndex > 0 ? words.slice(0, typedIndex).join(' ').length + 1 : 0;
+      const typedTotal = completedChars + val.length;
+      const progress = Math.min(99.5, (typedTotal / Math.max(1, cloudRoom.passage.length)) * 100);
+      const elapsedMin = Math.max((now - (cloudRoom.startedAtMs || now)) / 60000, 1 / 60);
+      const wpm = Math.max(0, Math.round(typedTotal / 5 / elapsedMin));
+      const accuracy =
+        nextTotal > 0 ? Math.max(0, Math.round(((nextTotal - nextErrors) / nextTotal) * 100)) : 100;
+
+      updateRacePlayerProgress(activeCode, playerId, players, {
+        progress,
+        wpm,
+        accuracy,
+        finished: false,
+      }).catch(() => {});
+    }
   };
 
   // Handler 2: Tug-of-War rapid word pulling
   const handleTugTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!room || room.status !== 'RACING' || room.gameMode !== 'tug') return;
+    if (!cloudRoom || !activeCode || cloudRoom.status !== 'RACING' || cloudRoom.gameMode !== 'tug') return;
     const val = e.target.value;
     const activeWord = tugWords[tugWordIdx % Math.max(1, tugWords.length)] || '';
     if (!activeWord) return;
@@ -365,19 +514,22 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
       setHasError(false);
       soundEngine.playWordBoost();
 
-      const elapsedMin = Math.max((Date.now() - (room.startedAt || Date.now())) / 60000, 1 / 60);
+      const elapsedMin = Math.max((Date.now() - (cloudRoom.startedAtMs || Date.now())) / 60000, 1 / 60);
       const correctChars = Math.max(0, nextTotal - nextErrors);
       const wpm = Math.max(0, Math.round(correctChars / 5 / elapsedMin));
       const accuracy =
         nextTotal > 0 ? Math.max(0, Math.round((correctChars / nextTotal) * 100)) : 100;
 
-      sendPacket({
-        type: 'tug:pull',
+      pullTugRope({
+        code: activeCode,
+        playerId,
+        team: me?.team || 'left',
         wordLen: activeWord.length,
         streak: nextStreak,
         wpm,
         accuracy,
-      });
+        currentPulls: me?.pulls || 0,
+      }).catch(() => {});
       return;
     }
 
@@ -386,11 +538,11 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
 
   // Handler 3: Bomb Pass defuse typing
   const handleBombTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!room || room.status !== 'RACING' || room.gameMode !== 'bomb') return;
-    if (room.bombHolderId !== playerId) return;
+    if (!cloudRoom || !activeCode || cloudRoom.status !== 'RACING' || cloudRoom.gameMode !== 'bomb') return;
+    if (cloudRoom.bombHolderId !== playerId) return;
 
     const val = e.target.value.replace(/\s+/g, '');
-    const target = room.bombWord || '';
+    const target = cloudRoom.bombWord || '';
     setBombInput(val);
 
     if (val.length > bombInput.length) {
@@ -405,37 +557,58 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
       setHasError(!target.toLowerCase().startsWith(val.toLowerCase()));
     }
 
-    sendPacket({ type: 'bomb:typing', typed: val });
-
     if (val.toLowerCase() === target.toLowerCase() && target.length > 0) {
-      const elapsedSec = Math.max(0.5, ((room.bombMaxTimeMs || 7000) - (room.bombTimeLeftMs || 0)) / 1000);
-      const estWpm = Math.round((target.length / 5) / (elapsedSec / 60));
+      const elapsedSec = Math.max(0.5, (cloudRoom.bombMaxTimeMs - bombTimeLeftMs) / 1000);
+      const estWpm = Math.round(target.length / 5 / (elapsedSec / 60));
       setBombInput('');
       setHasError(false);
-      sendPacket({ type: 'bomb:defuse', word: target, wpm: estWpm });
+      defuseAndPassBomb({
+        code: activeCode,
+        room: cloudRoom,
+        players,
+        holderId: playerId,
+        wpm: estWpm,
+        currentDefuses: me?.defuses || 0,
+      }).catch(() => {});
+      return;
+    }
+
+    // Throttled live typed preview for friends spectating
+    const now = Date.now();
+    if (now - lastBombTypedSyncRef.current > 240) {
+      lastBombTypedSyncRef.current = now;
+      updateBombTypedText(activeCode, val).catch(() => {});
     }
   };
 
   const trackRacers: TrackRacer[] = useMemo(() => {
-    if (!room) return [];
-    return room.players.map((p) => ({
-      id: p.id,
-      name: p.name,
-      carColor: p.carColor,
-      progress: p.progress,
-      wpm: p.wpm,
-      isPlayer: p.id === playerId,
-      boosting: p.id === playerId ? boostActive : p.wpm >= 55 && p.progress < 100,
-      finishRank: p.finishRank,
-    }));
-  }, [room, playerId, boostActive]);
+    if (!cloudRoom) return [];
+    return players.map((p) => {
+      const isMe = p.id === playerId;
+      const smoothProg =
+        isMe && cloudRoom.status === 'RACING' && !p.finishedAt
+          ? Math.max(p.progress, localRaceProgress)
+          : p.progress;
+      return {
+        id: p.id,
+        name: p.name,
+        carColor: p.carColor,
+        progress: smoothProg,
+        wpm: p.wpm,
+        isPlayer: isMe,
+        boosting: isMe ? boostActive : p.wpm >= 55 && p.progress < 100,
+        stalling: isMe ? hasError : false,
+        finishRank: p.finishRank,
+      };
+    });
+  }, [cloudRoom, players, playerId, localRaceProgress, boostActive, hasError]);
 
-  const inviteUrl = room ? `${window.location.origin}/?room=${room.code}` : '';
-  const ropePos = room?.ropePos ?? 0;
+  const inviteUrl = cloudRoom ? `${window.location.origin}/?room=${cloudRoom.code}` : '';
+  const ropePos = cloudRoom?.ropePos ?? 0;
   const activeTugWord = tugWords[tugWordIdx % Math.max(1, tugWords.length)] || '';
-  const isMyBomb = room?.gameMode === 'bomb' && room.bombHolderId === playerId;
-  const bombFusePct = room?.bombMaxTimeMs
-    ? Math.max(0, Math.min(100, ((room.bombTimeLeftMs || 0) / room.bombMaxTimeMs) * 100))
+  const isMyBomb = cloudRoom?.gameMode === 'bomb' && cloudRoom.bombHolderId === playerId;
+  const bombFusePct = cloudRoom?.bombMaxTimeMs
+    ? Math.max(0, Math.min(100, (bombTimeLeftMs / cloudRoom.bombMaxTimeMs) * 100))
     : 100;
 
   return (
@@ -455,7 +628,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
             ? 'Online'
             : connectionState === 'connecting'
               ? 'Connecting...'
-              : 'Reconnecting...'}
+              : 'Offline'}
         </span>
       </div>
 
@@ -466,7 +639,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
       )}
 
       {/* Room Create / Join Landing */}
-      {!room && (
+      {!cloudRoom && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
           <div className="surface-card border border-slate-800/80 rounded-xl p-6 flex flex-col justify-between gap-5">
             <div className="space-y-4">
@@ -534,10 +707,10 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
             <button
               type="button"
               onClick={handleCreateRoom}
-              disabled={connectionState !== 'connected'}
+              disabled={busyAction || connectionState === 'disconnected'}
               className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
             >
-              Create Room
+              {busyAction ? 'Creating...' : 'Create Room'}
             </button>
           </div>
 
@@ -583,29 +756,29 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
 
             <button
               type="submit"
-              disabled={connectionState !== 'connected'}
+              disabled={busyAction || connectionState === 'disconnected'}
               className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
             >
-              Join Room
+              {busyAction ? 'Joining...' : 'Join Room'}
             </button>
           </form>
         </div>
       )}
 
       {/* Active Room */}
-      {room && (
+      {cloudRoom && (
         <div className="space-y-4">
           {/* Top Room Code & Game Mode Header */}
           <div className="bg-[#121826] border border-slate-800/80 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-4">
               <div className="font-mono-tabular text-2xl font-bold tracking-[0.18em] text-white">
-                {room.code}
+                {cloudRoom.code}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => copyToClipboard(room.code, 'code')}
+                  onClick={() => copyToClipboard(cloudRoom.code, 'code')}
                   className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-[#0B0F17] border border-slate-800 hover:border-slate-600 rounded-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   {copiedState === 'code' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
@@ -623,15 +796,15 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
             </div>
 
             <div className="flex items-center gap-3">
-              {isHost && (room.status === 'LOBBY' || room.status === 'FINISHED') ? (
+              {isHost && (cloudRoom.status === 'LOBBY' || cloudRoom.status === 'FINISHED') ? (
                 <div className="flex items-center gap-1 p-1 bg-[#0B0F17] border border-slate-800 rounded-lg">
                   {FRIEND_GAME_MODES.map((m) => (
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => sendPacket({ type: 'room:mode', gameMode: m.id })}
+                      onClick={() => updateRoomConfig(cloudRoom.code, { gameMode: m.id })}
                       className={`px-2.5 py-1 text-xs font-medium rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                        room.gameMode === m.id
+                        cloudRoom.gameMode === m.id
                           ? 'bg-[#E11D48] text-white'
                           : 'text-slate-400 hover:text-white'
                       }`}
@@ -643,7 +816,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                 </div>
               ) : (
                 <span className="text-xs font-medium text-slate-400">
-                  {FRIEND_GAME_MODES.find((m) => m.id === room.gameMode)?.label}
+                  {FRIEND_GAME_MODES.find((m) => m.id === cloudRoom.gameMode)?.label}
                 </span>
               )}
 
@@ -658,48 +831,47 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
             </div>
           </div>
 
-          {/* GAME STAGE 1: TURBO RACE VISUAL */}
-          {room.gameMode === 'race' && (
+          {/* GAME STAGE 1: TURBO RACE 3D */}
+          {cloudRoom.gameMode === 'race' && (
             <div className="relative">
               <RaceTrackCanvas
                 racers={trackRacers}
-                isRacing={room.status === 'RACING'}
+                isRacing={cloudRoom.status === 'RACING'}
                 speedKmh={(me?.wpm || 0) * 3.1}
               />
-              {room.status === 'COUNTDOWN' && (
+              {cloudRoom.status === 'COUNTDOWN' && countdownNum > 0 && (
                 <div className="absolute inset-0 bg-[#0B0F17]/70 rounded-xl flex items-center justify-center">
                   <div
-                    key={room.countdown}
+                    key={countdownNum}
                     className="font-display text-7xl font-bold text-amber-400 font-mono-tabular animate-countdown drop-shadow-[0_0_24px_rgba(245,158,11,0.45)]"
                   >
-                    {room.countdown}
+                    {countdownNum}
                   </div>
                 </div>
               )}
             </div>
           )}
 
-          {/* GAME STAGE 2: TUG-OF-WAR ARENA */}
-          {room.gameMode === 'tug' && (
+          {/* GAME STAGE 2: TUG-OF-WAR 3D ARENA */}
+          {cloudRoom.gameMode === 'tug' && (
             <div className="relative bg-[#121826] border border-slate-800/80 rounded-xl p-6 space-y-5 overflow-hidden">
               <div className="flex items-center justify-between text-xs font-mono-tabular">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-[#FB7185]">TEAM CRIMSON</span>
                   <span className="text-slate-500">
-                    ({room.players.filter((p) => p.team === 'left').map((p) => p.name).join(', ') || 'Waiting'})
+                    ({players.filter((p) => p.team === 'left').map((p) => p.name).join(', ') || 'Waiting'})
                   </span>
                 </div>
-                <strong className="text-lg text-amber-400">{room.tugTimeLeft ?? 45}s</strong>
+                <strong className="text-lg text-amber-400">{tugTimeLeft}s</strong>
                 <div className="flex items-center gap-2">
                   <span className="text-slate-500">
-                    ({room.players.filter((p) => p.team === 'right').map((p) => p.name).join(', ') || 'Waiting'})
+                    ({players.filter((p) => p.team === 'right').map((p) => p.name).join(', ') || 'Waiting'})
                   </span>
                   <span className="font-semibold text-sky-400">TEAM COBALT</span>
                 </div>
               </div>
 
-              {/* 3D Supercar Tug-of-War Arena */}
-              <TugOfWar3DStage ropePos={ropePos} isActive={room.status === 'RACING'} />
+              <TugOfWar3DStage ropePos={ropePos} isActive={cloudRoom.status === 'RACING'} />
 
               {me && (
                 <div className="text-center text-xs font-mono-tabular text-slate-400">
@@ -711,40 +883,39 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                 </div>
               )}
 
-              {room.status === 'COUNTDOWN' && (
+              {cloudRoom.status === 'COUNTDOWN' && countdownNum > 0 && (
                 <div className="absolute inset-0 bg-[#0B0F17]/75 flex items-center justify-center">
                   <div
-                    key={room.countdown}
+                    key={countdownNum}
                     className="font-display text-7xl font-bold text-amber-400 font-mono-tabular animate-countdown drop-shadow-[0_0_24px_rgba(245,158,11,0.45)]"
                   >
-                    {room.countdown}
+                    {countdownNum}
                   </div>
                 </div>
               )}
             </div>
           )}
 
-          {/* GAME STAGE 3: BOMB PASS ARENA */}
-          {room.gameMode === 'bomb' && (
+          {/* GAME STAGE 3: BOMB PASS 3D COLOSSEUM */}
+          {cloudRoom.gameMode === 'bomb' && (
             <div
               className={`relative bg-[#121826] border rounded-xl p-6 space-y-5 transition-colors ${
                 boomFlash ? 'border-rose-500 bg-rose-950/30' : 'border-slate-800/80'
               }`}
             >
-              {/* 3D Colosseum Bomb Pass Arena */}
               <BombPass3DStage
-                players={room.players}
+                players={players}
                 myId={playerId}
-                bombHolderId={room.bombHolderId}
+                bombHolderId={cloudRoom.bombHolderId}
                 bombFusePct={bombFusePct}
-                isActive={room.status === 'RACING'}
+                isActive={cloudRoom.status === 'RACING'}
                 boomFlash={boomFlash}
               />
 
               {/* Player Pods with Hearts & Active Bomb Highlight */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {room.players.map((p) => {
-                  const hasBomb = room.status === 'RACING' && room.bombHolderId === p.id;
+                {players.map((p) => {
+                  const hasBomb = cloudRoom.status === 'RACING' && cloudRoom.bombHolderId === p.id;
                   const hearts = p.hearts ?? 3;
                   return (
                     <div
@@ -788,21 +959,20 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
               </div>
 
               {/* Active Bomb Fuse & Live Word Display */}
-              {room.status === 'RACING' && room.bombWord && (
+              {cloudRoom.status === 'RACING' && cloudRoom.bombWord && (
                 <div className="bg-[#0B0F17] border border-slate-800/80 rounded-xl p-5 space-y-4 text-center">
                   <div className="flex items-center justify-between text-xs font-mono-tabular text-slate-400">
                     <span>
                       Holder:{' '}
                       <strong className="text-white">
-                        {room.players.find((p) => p.id === room.bombHolderId)?.name || '—'}
+                        {players.find((p) => p.id === cloudRoom.bombHolderId)?.name || '—'}
                       </strong>
                     </span>
                     <span className={bombFusePct < 35 ? 'text-rose-400 font-bold' : 'text-amber-400'}>
-                      {((room.bombTimeLeftMs || 0) / 1000).toFixed(1)}s
+                      {(bombTimeLeftMs / 1000).toFixed(1)}s
                     </span>
                   </div>
 
-                  {/* Sparking Fuse Bar */}
                   <div className="h-2 bg-slate-900 rounded-full overflow-hidden">
                     <div
                       className={`h-full transition-all duration-100 ${
@@ -812,10 +982,9 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                     />
                   </div>
 
-                  {/* Live Word Everyone Sees */}
                   <div className="font-mono text-3xl sm:text-4xl font-bold tracking-wider py-2">
-                    {room.bombWord.split('').map((ch, idx) => {
-                      const typed = isMyBomb ? bombInput[idx] : room.bombTyped?.[idx];
+                    {cloudRoom.bombWord.split('').map((ch, idx) => {
+                      const typed = isMyBomb ? bombInput[idx] : cloudRoom.bombTyped?.[idx];
                       const cls =
                         typed === undefined
                           ? 'text-white'
@@ -830,21 +999,21 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                     })}
                   </div>
 
-                  {room.bombLastBoomName && (
+                  {cloudRoom.bombLastBoomName && (
                     <div className="text-xs font-mono-tabular text-rose-400">
-                      Boom! {room.bombLastBoomName} lost 1 heart
+                      Boom! {cloudRoom.bombLastBoomName} lost 1 heart
                     </div>
                   )}
                 </div>
               )}
 
-              {room.status === 'COUNTDOWN' && (
+              {cloudRoom.status === 'COUNTDOWN' && countdownNum > 0 && (
                 <div className="absolute inset-0 bg-[#0B0F17]/75 rounded-xl flex items-center justify-center">
                   <div
-                    key={room.countdown}
+                    key={countdownNum}
                     className="font-display text-7xl font-bold text-amber-400 font-mono-tabular animate-countdown drop-shadow-[0_0_24px_rgba(245,158,11,0.45)]"
                   >
-                    {room.countdown}
+                    {countdownNum}
                   </div>
                 </div>
               )}
@@ -852,12 +1021,12 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
           )}
 
           {/* LOBBY PANEL */}
-          {room.status === 'LOBBY' && (
+          {cloudRoom.status === 'LOBBY' && (
             <div className="bg-[#121826] border border-slate-800/80 rounded-xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-2 text-sm text-white font-semibold">
                   <Users className="w-4 h-4 text-slate-400" />
-                  <span>Players ({room.players.length}/4)</span>
+                  <span>Players ({players.length}/4)</span>
                 </div>
 
                 {isHost && (
@@ -866,9 +1035,14 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                       <button
                         key={level}
                         type="button"
-                        onClick={() => sendPacket({ type: 'room:difficulty', difficulty: level })}
+                        onClick={() =>
+                          updateRoomConfig(cloudRoom.code, {
+                            difficulty: level,
+                            prevPassage: cloudRoom.passage,
+                          })
+                        }
                         className={`px-3 py-1 text-xs font-medium rounded capitalize cursor-pointer ${
-                          room.difficulty === level
+                          cloudRoom.difficulty === level
                             ? 'bg-slate-200 text-slate-950'
                             : 'text-slate-400 hover:text-white'
                         }`}
@@ -881,7 +1055,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
               </div>
 
               <div className="divide-y divide-slate-800/70 border-t border-b border-slate-800/70">
-                {room.players.map((p) => (
+                {players.map((p) => (
                   <div key={p.id} className="py-2.5 flex items-center justify-between text-sm">
                     <div className="flex items-center gap-2.5">
                       <span
@@ -892,7 +1066,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                         {p.name}
                         {p.id === playerId && ' (You)'}
                       </span>
-                      {p.id === room.hostId && <span className="text-xs text-amber-400">Host</span>}
+                      {p.id === cloudRoom.hostId && <span className="text-xs text-amber-400">Host</span>}
                     </div>
                     <div className="text-xs font-mono-tabular text-slate-400">
                       {!p.connected ? 'Offline' : p.ready ? 'Ready' : 'Waiting'}
@@ -905,7 +1079,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                 {!isHost && me && (
                   <button
                     type="button"
-                    onClick={() => sendPacket({ type: 'player:ready', ready: !me.ready })}
+                    onClick={() => togglePlayerReady(cloudRoom.code, playerId, !me.ready)}
                     className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                       me.ready
                         ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
@@ -919,7 +1093,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                 {isHost && (
                   <button
                     type="button"
-                    onClick={() => sendPacket({ type: 'race:start' })}
+                    onClick={handleStartMatch}
                     title="Shortcut: Tab + Enter"
                     className={`px-5 py-2.5 text-sm font-semibold rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                       tabArmed
@@ -936,7 +1110,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
           )}
 
           {/* ACTIVE TYPING CONTROLS PER MODE */}
-          {(room.status === 'RACING' || room.status === 'COUNTDOWN') && room.gameMode === 'race' && (
+          {(cloudRoom.status === 'RACING' || cloudRoom.status === 'COUNTDOWN') && cloudRoom.gameMode === 'race' && (
             <div className="bg-[#121826] border border-slate-800/80 rounded-xl p-6 space-y-4">
               <div
                 onClick={() => inputRef.current?.focus()}
@@ -981,7 +1155,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                 type="text"
                 value={currentInput}
                 onChange={handleRaceTyping}
-                disabled={room.status !== 'RACING' || Boolean(me?.finishedAt)}
+                disabled={cloudRoom.status !== 'RACING' || Boolean(me?.finishedAt)}
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="off"
@@ -989,7 +1163,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                 placeholder={
                   me?.finishedAt
                     ? 'Finished!'
-                    : room.status === 'COUNTDOWN'
+                    : cloudRoom.status === 'COUNTDOWN'
                       ? 'Get ready...'
                       : 'Type here...'
                 }
@@ -1000,7 +1174,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
             </div>
           )}
 
-          {(room.status === 'RACING' || room.status === 'COUNTDOWN') && room.gameMode === 'tug' && (
+          {(cloudRoom.status === 'RACING' || cloudRoom.status === 'COUNTDOWN') && cloudRoom.gameMode === 'tug' && (
             <div className="bg-[#121826] border border-slate-800/80 rounded-xl p-6 space-y-4">
               <div className="flex items-center gap-4 overflow-hidden">
                 <div className="px-5 py-2.5 rounded-lg bg-[#0B0F17] border border-[#E11D48] font-mono text-2xl font-bold shrink-0">
@@ -1034,12 +1208,12 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                 type="text"
                 value={currentInput}
                 onChange={handleTugTyping}
-                disabled={room.status !== 'RACING'}
+                disabled={cloudRoom.status !== 'RACING'}
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                placeholder={room.status === 'COUNTDOWN' ? 'Get ready to pull...' : 'Type fast to pull the rope...'}
+                placeholder={cloudRoom.status === 'COUNTDOWN' ? 'Get ready to pull...' : 'Type fast to pull the rope...'}
                 className={`w-full px-4 py-3 rounded-lg bg-[#0B0F17] border font-mono text-base text-white placeholder:text-slate-600 focus:outline-none ${
                   hasError ? 'border-rose-500 animate-shake' : 'border-slate-800 focus:border-[#E11D48]'
                 }`}
@@ -1047,7 +1221,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
             </div>
           )}
 
-          {room.status === 'RACING' && room.gameMode === 'bomb' && (
+          {cloudRoom.status === 'RACING' && cloudRoom.gameMode === 'bomb' && (
             <div className="bg-[#121826] border border-slate-800/80 rounded-xl p-5">
               <input
                 ref={inputRef}
@@ -1061,7 +1235,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                 spellCheck={false}
                 placeholder={
                   isMyBomb
-                    ? `TYPE "${room.bombWord}" TO PASS THE BOMB!`
+                    ? `TYPE "${cloudRoom.bombWord}" TO PASS THE BOMB!`
                     : me?.eliminated
                       ? 'Eliminated — spectating...'
                       : 'Safe for now — wait for your turn...'
@@ -1078,27 +1252,27 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
           )}
 
           {/* MATCH RESULTS */}
-          {room.status === 'FINISHED' && (
+          {cloudRoom.status === 'FINISHED' && (
             <div className="surface-card border border-slate-800/80 rounded-xl p-6 space-y-4 animate-pop-in">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-2 text-amber-400">
                   <Trophy className="w-5 h-5" />
                   <h2 className="font-display text-2xl font-bold text-white">
-                    {room.gameMode === 'tug'
-                      ? room.tugWinner === 'left'
+                    {cloudRoom.gameMode === 'tug'
+                      ? cloudRoom.tugWinner === 'left'
                         ? 'Team Crimson Wins'
-                        : room.tugWinner === 'right'
+                        : cloudRoom.tugWinner === 'right'
                           ? 'Team Cobalt Wins'
                           : 'Draw Match'
-                      : room.gameMode === 'bomb'
-                        ? `${room.players.find((p) => p.id === room.bombWinnerId)?.name || 'Survivor'} Wins`
+                      : cloudRoom.gameMode === 'bomb'
+                        ? `${players.find((p) => p.id === cloudRoom.bombWinnerId)?.name || 'Survivor'} Wins`
                         : 'Race Results'}
                   </h2>
                 </div>
                 {isHost && (
                   <button
                     type="button"
-                    onClick={() => sendPacket({ type: 'race:start' })}
+                    onClick={handleStartMatch}
                     title="Shortcut: Tab + Enter"
                     className={`px-5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                       tabArmed
@@ -1111,63 +1285,59 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
                 )}
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-800/80 text-xs text-slate-500">
-                      <th className="py-2 pr-4 font-medium">Player</th>
-                      <th className="py-2 pr-4 font-medium text-right">
-                        {room.gameMode === 'tug'
-                          ? 'Pulls'
-                          : room.gameMode === 'bomb'
-                            ? 'Passes'
-                            : 'Pos'}
-                      </th>
-                      <th className="py-2 pr-4 font-medium text-right">WPM</th>
-                      <th className="py-2 font-medium text-right">
-                        {room.gameMode === 'bomb' ? 'Hearts' : 'Accuracy'}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60">
-                    {[...room.players]
-                      .sort((a, b) => {
-                        if (room.gameMode === 'tug') return (b.pulls || 0) - (a.pulls || 0);
-                        if (room.gameMode === 'bomb') return (b.hearts || 0) - (a.hearts || 0) || (b.defuses || 0) - (a.defuses || 0);
-                        return (a.finishRank || 99) - (b.finishRank || 99) || b.progress - a.progress;
-                      })
-                      .map((p, idx) => (
-                        <tr key={p.id}>
-                          <td className="py-2.5 pr-4 font-medium text-white">
-                            {p.name}
-                            {p.id === playerId && ' (You)'}
-                            {room.gameMode === 'tug' && (
-                              <span
-                                className={`ml-2 text-xs ${
-                                  p.team === 'left' ? 'text-[#FB7185]' : 'text-sky-400'
-                                }`}
-                              >
-                                {p.team === 'left' ? 'Crimson' : 'Cobalt'}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 pr-4 font-mono-tabular text-right font-bold text-amber-400">
-                            {room.gameMode === 'tug'
-                              ? p.pulls || 0
-                              : room.gameMode === 'bomb'
-                                ? p.defuses || 0
-                                : `#${p.finishRank || idx + 1}`}
-                          </td>
-                          <td className="py-2.5 pr-4 font-mono-tabular text-right text-white">
-                            {p.wpm}
-                          </td>
-                          <td className="py-2.5 font-mono-tabular text-right text-emerald-400">
-                            {room.gameMode === 'bomb' ? `${p.hearts ?? 0}/3` : `${p.accuracy}%`}
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
+              <div className="divide-y divide-slate-800/70 border-t border-slate-800/70">
+                {[...players]
+                  .sort((a, b) => {
+                    if (cloudRoom.gameMode === 'race') {
+                      if (a.finishRank && b.finishRank) return a.finishRank - b.finishRank;
+                      if (a.finishRank) return -1;
+                      if (b.finishRank) return 1;
+                      return b.progress - a.progress;
+                    }
+                    if (cloudRoom.gameMode === 'tug') {
+                      return (b.pulls || 0) - (a.pulls || 0);
+                    }
+                    return (b.hearts || 0) - (a.hearts || 0) || (b.defuses || 0) - (a.defuses || 0);
+                  })
+                  .map((p, idx) => (
+                    <div key={p.id} className="py-3 flex items-center justify-between text-sm">
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono-tabular text-xs text-slate-500 w-5">
+                          #{idx + 1}
+                        </span>
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: CAR_PALETTES[p.carColor]?.body || '#E11D48' }}
+                        />
+                        <span className="font-semibold text-white">
+                          {p.name}
+                          {p.id === playerId && ' (You)'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-5 font-mono-tabular text-xs text-slate-300">
+                        {cloudRoom.gameMode === 'race' && (
+                          <>
+                            <strong>{p.wpm} WPM</strong>
+                            <span className="text-emerald-400">{p.accuracy}%</span>
+                          </>
+                        )}
+                        {cloudRoom.gameMode === 'tug' && (
+                          <>
+                            <span className={p.team === 'left' ? 'text-[#FB7185]' : 'text-sky-400'}>
+                              {p.team === 'left' ? 'Crimson' : 'Cobalt'}
+                            </span>
+                            <strong>{p.pulls || 0} pulls</strong>
+                          </>
+                        )}
+                        {cloudRoom.gameMode === 'bomb' && (
+                          <>
+                            <span>{p.hearts || 0} HP</span>
+                            <strong>{p.defuses || 0} passes</strong>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
               </div>
             </div>
           )}

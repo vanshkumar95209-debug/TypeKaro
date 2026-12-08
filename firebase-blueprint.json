@@ -87,7 +87,7 @@
         },
         "mode": {
           "type": "string",
-          "enum": ["racing", "meteor", "sprint", "test"]
+          "enum": ["racing", "meteor", "sprint", "runner", "siege", "test"]
         },
         "difficulty": {
           "type": "string",
@@ -132,7 +132,7 @@
         },
         "mode": {
           "type": "string",
-          "enum": ["racing", "meteor", "sprint", "test"]
+          "enum": ["racing", "meteor", "sprint", "runner", "siege", "test"]
         },
         "difficulty": {
           "type": "string",
@@ -173,6 +173,215 @@
         "errors",
         "createdAt"
       ]
+    },
+    "FriendRoom": {
+      "title": "FriendRoom",
+      "description": "Real-time multiplayer room state for Friend Arena (Turbo Race, Tug-of-War, Bomb Pass) keyed by secret 6-character code.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameMode": {
+          "type": "string",
+          "enum": ["race", "tug", "bomb"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "pro"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["LOBBY", "COUNTDOWN", "RACING", "FINISHED"]
+        },
+        "passage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 900
+        },
+        "countdownEndsAtMs": {
+          "type": "number"
+        },
+        "startedAtMs": {
+          "type": "number"
+        },
+        "ropePos": {
+          "type": "number"
+        },
+        "tugEndsAtMs": {
+          "type": "number"
+        },
+        "tugWords": {
+          "type": "array"
+        },
+        "tugWinner": {
+          "type": "string",
+          "enum": ["", "left", "right", "draw"]
+        },
+        "bombHolderId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "bombWord": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "bombTyped": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "bombMaxTimeMs": {
+          "type": "number"
+        },
+        "bombDeadlineMs": {
+          "type": "number"
+        },
+        "bombRound": {
+          "type": "number"
+        },
+        "bombLastBoomName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "bombWinnerId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "hostId",
+        "gameMode",
+        "difficulty",
+        "status",
+        "passage",
+        "countdownEndsAtMs",
+        "startedAtMs",
+        "ropePos",
+        "tugEndsAtMs",
+        "tugWords",
+        "tugWinner",
+        "bombHolderId",
+        "bombWord",
+        "bombTyped",
+        "bombMaxTimeMs",
+        "bombDeadlineMs",
+        "bombRound",
+        "bombLastBoomName",
+        "bombWinnerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FriendRoomPlayer": {
+      "title": "FriendRoomPlayer",
+      "description": "Individual player subcollection state inside a Friend Arena room so racers update their own telemetry without write contention.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "carColor": {
+          "type": "string",
+          "enum": ["crimson", "amber", "cobalt", "emerald", "ivory"]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "progress": {
+          "type": "number"
+        },
+        "wpm": {
+          "type": "number"
+        },
+        "accuracy": {
+          "type": "number"
+        },
+        "finishedAtMs": {
+          "type": "number"
+        },
+        "finishRank": {
+          "type": "number"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "team": {
+          "type": "string",
+          "enum": ["left", "right"]
+        },
+        "pulls": {
+          "type": "number"
+        },
+        "hearts": {
+          "type": "number"
+        },
+        "eliminated": {
+          "type": "boolean"
+        },
+        "defuses": {
+          "type": "number"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "roomCode",
+        "name",
+        "carColor",
+        "ready",
+        "progress",
+        "wpm",
+        "accuracy",
+        "finishedAtMs",
+        "finishRank",
+        "connected",
+        "team",
+        "pulls",
+        "hearts",
+        "eliminated",
+        "defuses",
+        "joinedAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -187,6 +396,14 @@
     "/testHistory/{resultId}": {
       "schema": { "$ref": "#/entities/TestResult" },
       "description": "Private typing test and game history records scoped strictly to the owning user."
+    },
+    "/friendRooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/FriendRoom" },
+      "description": "Real-time Friend Arena rooms keyed by secret 6-character code (list forbidden to prevent scraping)."
+    },
+    "/friendRooms/{roomCode}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/FriendRoomPlayer" },
+      "description": "Player subcollection scoped strictly to an existing parent FriendRoom."
     }
   }
 }

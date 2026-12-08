@@ -130,6 +130,11 @@ export const RaceTrackCanvas: React.FC<RaceTrackCanvasProps> = ({
     rimLight.position.set(-20, 14, -40);
     scene.add(rimLight);
 
+    // Dynamic headlight ground glow pool moving ahead of the player car
+    const headlightPool = new THREE.PointLight(0xfef3c7, 2.2, 24);
+    headlightPool.position.set(0, 1.4, TRACK_START_Z - 6);
+    scene.add(headlightPool);
+
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const shadowTex = createContactShadowTexture();
     const asphaltTex = createAsphaltTrackTexture(4, maxAniso);
@@ -322,8 +327,11 @@ export const RaceTrackCanvas: React.FC<RaceTrackCanvasProps> = ({
     bldgInst.computeBoundingSphere();
     scene.add(bldgInst);
 
-    // Dynamic Car Rigs Pool (keyed by racer.id)
-    const carRigs = new Map<string, { rig: SportsCarRig; colorKey: CarColor; z: number }>();
+    // Dynamic Car Rigs Pool (keyed by racer.id) with smooth forward velocity state
+    const carRigs = new Map<
+      string,
+      { rig: SportsCarRig; colorKey: CarColor; z: number; velZ: number }
+    >();
     const sparks: Spark3D[] = [];
     const confetti: Confetti3D[] = [];
     const celebrated = new Set<string>();
@@ -375,7 +383,9 @@ export const RaceTrackCanvas: React.FC<RaceTrackCanvasProps> = ({
         if (!entry) {
           const rig = buildSportsCar3D(palette.body, palette.stripe, shadowTex);
           scene.add(rig.group);
-          entry = { rig, colorKey: racer.carColor, z: TRACK_START_Z };
+          const initZ =
+            TRACK_START_Z - (Math.max(0, Math.min(100, racer.progress)) / 100) * TRACK_LENGTH;
+          entry = { rig, colorKey: racer.carColor, z: initZ, velZ: 0 };
           carRigs.set(racer.id, entry);
         } else if (entry.colorKey !== racer.carColor) {
           entry.rig.setColor(palette.body, palette.stripe);
@@ -386,31 +396,52 @@ export const RaceTrackCanvas: React.FC<RaceTrackCanvasProps> = ({
           laneCount === 1
             ? 0
             : -trackWidth / 2 + laneStep * (idx + 0.5);
-        const targetZ = TRACK_START_Z - (Math.max(0, Math.min(100, racer.progress)) / 100) * TRACK_LENGTH;
-        entry.z = THREE.MathUtils.damp(entry.z, targetZ, 7.5, dt);
+        const clampedProg = Math.max(0, Math.min(100, racer.progress));
+        const targetZ = TRACK_START_Z - (clampedProg / 100) * TRACK_LENGTH;
+
+        // Clean instant reset when a new race starts (progress returned to 0)
+        if (clampedProg < 0.5 && entry.z < TRACK_START_Z - 2) {
+          entry.z = TRACK_START_Z;
+          entry.velZ = 0;
+        } else {
+          // Smooth velocity-driven forward running physics (zero jumping/teleporting)
+          const distAhead = entry.z - targetZ;
+          const desiredSpeed = distAhead > 0.01 ? Math.min(54, distAhead * 4.8) : 0;
+          entry.velZ = THREE.MathUtils.damp(entry.velZ, desiredSpeed, 8.5, dt);
+          if (distAhead > 0) {
+            const step = Math.min(distAhead, entry.velZ * dt);
+            entry.z -= step;
+          } else if (distAhead < -0.5) {
+            entry.z = THREE.MathUtils.damp(entry.z, targetZ, 6, dt);
+            entry.velZ = 0;
+          }
+        }
 
         const carGroup = entry.rig.group;
-        const speedNorm = Math.min(1, racer.wpm / 110);
-        const engineVib = isRacingRef.current ? Math.sin(elapsed * 45 + idx * 2) * 0.014 : 0;
-        const boostPitch = racer.boosting ? 0.045 : racer.stalling ? -0.05 : 0;
+        const actualSpeed = Math.max(0, entry.velZ);
+        // Subtle aerodynamic squat on acceleration / nose dive on typo brake; tires planted at y = 0
+        const targetPitch = racer.stalling
+          ? -0.022
+          : actualSpeed > 3
+            ? Math.min(0.018, actualSpeed * 0.0012)
+            : 0;
 
-        carGroup.position.set(laneX, engineVib, entry.z);
-        carGroup.rotation.x = THREE.MathUtils.damp(carGroup.rotation.x, boostPitch, 10, dt);
+        carGroup.position.set(laneX, 0, entry.z);
+        carGroup.rotation.x = THREE.MathUtils.damp(carGroup.rotation.x, targetPitch, 7, dt);
 
-        // Spin all 4 multi-part alloy wheels proportionally to WPM
-        const wheelSpin = isRacingRef.current
-          ? (6 + speedNorm * 24) * dt
-          : 1.5 * dt;
+        // True ground-locked wheel rolling rotation directly matching car forward motion
+        const wheelSpin = (actualSpeed / 0.35) * dt;
         for (const w of entry.rig.wheels) {
           w.rotation.x -= wheelSpin;
         }
 
         // Animate twin nitro exhaust flames & brake light bar
         const showFlame = Boolean(
-          racer.boosting || (isRacingRef.current && racer.wpm >= 52 && racer.progress < 100)
+          actualSpeed > 2.5 &&
+            (racer.boosting || (isRacingRef.current && racer.wpm >= 45 && racer.progress < 100))
         );
         const flameLen = showFlame
-          ? (racer.boosting ? 1.45 : 0.75) + Math.sin(elapsed * 50 + idx) * 0.25
+          ? (racer.boosting ? 1.35 : 0.72) + Math.sin(elapsed * 42 + idx) * 0.18
           : 0.001;
         for (const fl of entry.rig.flames) {
           fl.scale.set(showFlame ? 1 : 0.001, showFlame ? 1 : 0.001, flameLen);
@@ -481,26 +512,27 @@ export const RaceTrackCanvas: React.FC<RaceTrackCanvasProps> = ({
         camera.updateProjectionMatrix();
       }
 
-      const shakeAmt = playerStalling ? 0.14 : playerBoosting ? 0.04 : 0;
+      const shakeAmt = playerStalling ? 0.06 : 0;
       const sx = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
       const sy = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
 
       if (camModeRef.current === 'chase') {
         _camDesired.set(
           smoothedPlayerX * 0.55 + sx,
-          4.6 + sy,
-          smoothedPlayerZ + 10.6 - speedRatio * 1.1
+          4.5 + sy,
+          smoothedPlayerZ + 10.6 - speedRatio * 0.9
         );
-        _camTarget.set(smoothedPlayerX * 0.35, 1.1, smoothedPlayerZ - 14);
+        _camTarget.set(smoothedPlayerX * 0.35, 1.05, smoothedPlayerZ - 14);
       } else {
         _camDesired.set(16 + sx, 11.5 + sy, smoothedPlayerZ + 9.5);
         _camTarget.set(0, 0.8, smoothedPlayerZ - 9);
       }
 
-      camera.position.lerp(_camDesired, 1 - Math.exp(-7 * dt));
+      camera.position.lerp(_camDesired, 1 - Math.exp(-6.5 * dt));
       camera.lookAt(_camTarget);
 
-      // Keep shadow frustum centered around active racers
+      // Keep headlight glow & shadow frustum riding smoothly with the player car
+      headlightPool.position.set(smoothedPlayerX, 1.35, smoothedPlayerZ - 6.5);
       keyLight.position.set(22, 34, smoothedPlayerZ + 22);
       keyLight.target.position.set(0, 0, smoothedPlayerZ - 8);
       keyLight.target.updateMatrixWorld();

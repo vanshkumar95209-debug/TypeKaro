@@ -20,6 +20,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -33,7 +37,15 @@ service cloud.firestore {
     }
 
     function isValidMode(mode) {
-      return mode is string && mode in ['racing', 'meteor', 'sprint', 'test'];
+      return mode is string && mode in ['racing', 'meteor', 'sprint', 'runner', 'siege', 'test'];
+    }
+
+    function isValidFriendMode(mode) {
+      return mode is string && mode in ['race', 'tug', 'bomb'];
+    }
+
+    function isValidRoomStatus(status) {
+      return status is string && status in ['LOBBY', 'COUNTDOWN', 'RACING', 'FINISHED'];
     }
 
     function isValidDifficulty(diff) {
@@ -44,6 +56,12 @@ service cloud.firestore {
       return arr is list
         && arr.size() <= 20
         && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 40));
+    }
+
+    function isValidWordList(arr) {
+      return arr is list
+        && arr.size() <= 60
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 30));
     }
 
     // Validation Blueprint: UserProfile
@@ -124,6 +142,80 @@ service cloud.firestore {
         && data.createdAt is timestamp && data.createdAt == request.time;
     }
 
+    // Validation Blueprint: FriendRoom
+    function isValidFriendRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'code', 'hostId', 'gameMode', 'difficulty', 'status', 'passage',
+          'countdownEndsAtMs', 'startedAtMs', 'ropePos', 'tugEndsAtMs',
+          'tugWords', 'tugWinner', 'bombHolderId', 'bombWord', 'bombTyped',
+          'bombMaxTimeMs', 'bombDeadlineMs', 'bombRound', 'bombLastBoomName',
+          'bombWinnerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'hostId', 'gameMode', 'difficulty', 'status', 'passage',
+          'countdownEndsAtMs', 'startedAtMs', 'ropePos', 'tugEndsAtMs',
+          'tugWords', 'tugWinner', 'bombHolderId', 'bombWord', 'bombTyped',
+          'bombMaxTimeMs', 'bombDeadlineMs', 'bombRound', 'bombLastBoomName',
+          'bombWinnerId', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code == roomCode && isValidRoomCode(data.code)
+        && data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 64
+        && data.hostId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidFriendMode(data.gameMode)
+        && isValidDifficulty(data.difficulty)
+        && isValidRoomStatus(data.status)
+        && data.passage is string && data.passage.size() >= 1 && data.passage.size() <= 900
+        && data.countdownEndsAtMs is number && data.countdownEndsAtMs >= 0 && data.countdownEndsAtMs <= 9999999999999
+        && data.startedAtMs is number && data.startedAtMs >= 0 && data.startedAtMs <= 9999999999999
+        && data.ropePos is number && data.ropePos >= -100 && data.ropePos <= 100
+        && data.tugEndsAtMs is number && data.tugEndsAtMs >= 0 && data.tugEndsAtMs <= 9999999999999
+        && isValidWordList(data.tugWords)
+        && data.tugWinner is string && data.tugWinner in ['', 'left', 'right', 'draw']
+        && data.bombHolderId is string && data.bombHolderId.size() <= 64
+        && data.bombWord is string && data.bombWord.size() <= 40
+        && data.bombTyped is string && data.bombTyped.size() <= 40
+        && data.bombMaxTimeMs is number && data.bombMaxTimeMs >= 1500 && data.bombMaxTimeMs <= 15000
+        && data.bombDeadlineMs is number && data.bombDeadlineMs >= 0 && data.bombDeadlineMs <= 9999999999999
+        && data.bombRound is number && data.bombRound >= 0 && data.bombRound <= 200
+        && data.bombLastBoomName is string && data.bombLastBoomName.size() <= 40
+        && data.bombWinnerId is string && data.bombWinnerId.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: FriendRoomPlayer
+    function isValidRoomPlayer(data, roomCode, playerId) {
+      return data.keys().hasAll([
+          'id', 'roomCode', 'name', 'carColor', 'ready', 'progress',
+          'wpm', 'accuracy', 'finishedAtMs', 'finishRank', 'connected',
+          'team', 'pulls', 'hearts', 'eliminated', 'defuses', 'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'roomCode', 'name', 'carColor', 'ready', 'progress',
+          'wpm', 'accuracy', 'finishedAtMs', 'finishRank', 'connected',
+          'team', 'pulls', 'hearts', 'eliminated', 'defuses', 'joinedAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == playerId && data.id.size() >= 1 && data.id.size() <= 64
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.roomCode is string && data.roomCode == roomCode && isValidRoomCode(data.roomCode)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 24
+        && isValidCarColor(data.carColor)
+        && data.ready is bool
+        && data.progress is number && data.progress >= 0 && data.progress <= 100
+        && data.wpm is number && data.wpm >= 0 && data.wpm <= 350
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
+        && data.finishedAtMs is number && data.finishedAtMs >= 0 && data.finishedAtMs <= 9999999999999
+        && data.finishRank is number && data.finishRank >= 0 && data.finishRank <= 8
+        && data.connected is bool
+        && data.team is string && data.team in ['left', 'right']
+        && data.pulls is number && data.pulls >= 0 && data.pulls <= 5000
+        && data.hearts is number && data.hearts >= 0 && data.hearts <= 3
+        && data.eliminated is bool
+        && data.defuses is number && data.defuses >= 0 && data.defuses <= 500
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Collection 1: Private User Profiles (Owner-Only, No List)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -141,7 +233,6 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action: Update Stats / Profile / Completed Lessons
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'bestWpm', 'avgAccuracy', 'totalRaces',
             'totalTests', 'completedLessons', 'carColor', 'updatedAt'
@@ -174,6 +265,85 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(resultId)
         && existing().uid == request.auth.uid;
+    }
+
+    // Collection 4: Real-Time Friend Arena Rooms (Secret 6-char room code, no list scraping)
+    match /friendRooms/{roomCode} {
+      allow get: if isValidRoomCode(roomCode);
+      allow list: if false;
+      allow create: if isValidRoomCode(roomCode)
+        && isValidFriendRoom(incoming(), roomCode)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidRoomCode(roomCode)
+        && isValidFriendRoom(incoming(), roomCode)
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update lobby mode, difficulty, or host handoff
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'gameMode', 'difficulty', 'passage', 'hostId', 'updatedAt'
+          ]) ||
+          // Action: Start / Restart match with fresh countdown & mode fields
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'passage', 'countdownEndsAtMs', 'startedAtMs',
+            'ropePos', 'tugEndsAtMs', 'tugWords', 'tugWinner',
+            'bombHolderId', 'bombWord', 'bombTyped', 'bombMaxTimeMs',
+            'bombDeadlineMs', 'bombRound', 'bombLastBoomName', 'bombWinnerId',
+            'updatedAt'
+          ]) ||
+          // Action: Tug-of-War pull / finish
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'ropePos', 'status', 'tugWinner', 'updatedAt'
+          ]) ||
+          // Action: Bomb Pass typing / pass / boom / finish
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'bombHolderId', 'bombWord', 'bombTyped', 'bombMaxTimeMs',
+            'bombDeadlineMs', 'bombRound', 'bombLastBoomName', 'bombWinnerId',
+            'status', 'updatedAt'
+          ]) ||
+          // Action: Mark match racing / finished
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      // Subcollection: Players inside a Friend Room (Master Gate on parent room)
+      match /players/{playerId} {
+        allow get: if isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && exists(/databases/$(database)/documents/friendRooms/$(roomCode));
+        allow list: if isValidRoomCode(roomCode)
+          && resource.data.roomCode == roomCode
+          && exists(/databases/$(database)/documents/friendRooms/$(roomCode));
+        allow create: if isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && isValidRoomPlayer(incoming(), roomCode, playerId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/friendRooms/$(roomCode));
+        allow update: if isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && isValidRoomPlayer(incoming(), roomCode, playerId)
+          && incoming().id == existing().id
+          && incoming().roomCode == existing().roomCode
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/friendRooms/$(roomCode))
+          && (
+            // Action: Update player telemetry, readiness, or match reset
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'carColor', 'ready', 'progress', 'wpm', 'accuracy',
+              'finishedAtMs', 'finishRank', 'connected', 'team',
+              'pulls', 'hearts', 'eliminated', 'defuses', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && exists(/databases/$(database)/documents/friendRooms/$(roomCode));
+      }
     }
   }
 }

@@ -71,10 +71,24 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
   const stallTimeoutRef = useRef<number | null>(null);
 
   const words = useMemo(() => passage.split(' '), [passage]);
-  const progressPct = useMemo(
-    () => (words.length > 0 ? Math.min(100, (typedIndex / words.length) * 100) : 0),
-    [typedIndex, words.length]
-  );
+  const progressPct = useMemo(() => {
+    if (!passage.length) return 0;
+    const completedChars =
+      typedIndex > 0 ? words.slice(0, typedIndex).join(' ').length + 1 : 0;
+    const targetWord = words[typedIndex] ?? '';
+    const isLastWord = typedIndex === words.length - 1;
+    const expectedPrefix = isLastWord ? targetWord : `${targetWord} `;
+    let matchedCurrent = 0;
+    for (let i = 0; i < currentInput.length && i < expectedPrefix.length; i++) {
+      if (currentInput[i] === expectedPrefix[i]) {
+        matchedCurrent += 1;
+      } else {
+        break;
+      }
+    }
+    const totalMatched = Math.min(passage.length, completedChars + matchedCurrent);
+    return Math.min(100, (totalMatched / passage.length) * 100);
+  }, [passage.length, typedIndex, words, currentInput]);
 
   const buildBots = useCallback((diff: Difficulty, chosenColor: CarColor): AiBot[] => {
     const availableColors = (['crimson', 'amber', 'cobalt', 'emerald', 'ivory'] as CarColor[]).filter(
@@ -168,15 +182,17 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
         })
       );
 
-      const typedChars = words.slice(0, typedIndex).join(' ').length + currentInput.length;
+      const completedChars =
+        typedIndex > 0 ? words.slice(0, typedIndex).join(' ').length + 1 : 0;
+      const typedChars = completedChars + (hasError ? 0 : currentInput.length);
       const calcWpm = Math.max(0, Math.round(typedChars / 5 / elapsedMin));
       setLiveWpm(calcWpm);
       const kmh = Math.min(340, Math.round(calcWpm * 3.1 + (streakWords >= 4 ? 26 : 0)));
       setMaxSpeedKmh((prev) => Math.max(prev, kmh));
-    }, 120);
+    }, 100);
 
     return () => window.clearInterval(interval);
-  }, [phase, passage.length, typedIndex, currentInput.length, words, streakWords]);
+  }, [phase, passage.length, typedIndex, currentInput.length, words, streakWords, hasError]);
 
   useEffect(() => {
     return () => {
