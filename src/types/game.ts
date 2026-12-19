@@ -1,10 +1,18 @@
 export type AppTab = 'race' | 'arcade' | 'friends' | 'test' | 'learn' | 'leaderboard';
 
-export type GameMode = 'racing' | 'meteor' | 'sprint' | 'runner' | 'siege' | 'test';
+export type GameMode = 'racing' | 'meteor' | 'sprint' | 'runner' | 'siege' | 'test' | 'hindi-test';
 export type FriendGameMode = 'race' | 'tug' | 'bomb';
 export type Difficulty = 'beginner' | 'intermediate' | 'pro';
 export type CarColor = 'crimson' | 'amber' | 'cobalt' | 'emerald' | 'ivory';
 export type KeyboardRowCategory = 'home' | 'top' | 'bottom' | 'numbers';
+export type HindiKeyboardLayout = 'inscript' | 'remington' | 'system';
+
+export interface HindiTestContentOptions {
+  includeMatras: boolean;
+  includeConjuncts: boolean;
+  includePunctuation: boolean;
+  includeNumbers: boolean;
+}
 
 export interface CarPalette {
   id: CarColor;

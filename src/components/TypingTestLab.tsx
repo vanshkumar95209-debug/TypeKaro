@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, RotateCcw, Trash2 } from 'lucide-react';
+import { BarChart3, EyeOff, RotateCcw, Trash2 } from 'lucide-react';
 import { generateTestText } from '../data/typingContent';
+import { evaluateFinalExam } from '../lib/examAccuracy';
 import { soundEngine } from '../lib/sound';
 import { useTabEnterRestart } from '../lib/useTabEnterRestart';
 import type { Difficulty, TestContentOptions, TestResultRecord } from '../types/game';
@@ -29,15 +30,28 @@ interface SecondSample {
 
 const PRESET_DURATIONS = [15, 30, 60, 120] as const;
 
+function formatTimer(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function formatDurationLabel(sec: number): string {
+  if (sec >= 60 && sec % 60 === 0) return `${sec / 60} min`;
+  return `${sec}s`;
+}
+
 export const TypingTestLab: React.FC<TypingTestLabProps> = ({
   history,
   onClearHistory,
   onTestComplete,
 }) => {
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [examMode, setExamMode] = useState(false);
   const [duration, setDuration] = useState<number>(30);
   const [isCustomTime, setIsCustomTime] = useState(false);
-  const [customSecondsInput, setCustomSecondsInput] = useState('45');
+  const [customMinutesInput, setCustomMinutesInput] = useState('5');
   const [difficulty, setDifficulty] = useState<Difficulty>('intermediate');
   const [contentOpts, setContentOpts] = useState<TestContentOptions>({
     includeCapitals: true,
@@ -62,7 +76,7 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
   const [totalErrors, setTotalErrors] = useState(0);
   const [totalKeystrokes, setTotalKeystrokes] = useState(0);
 
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const secErrorsRef = useRef(0);
   const typedRef = useRef('');
   const textRef = useRef(text);
@@ -70,6 +84,7 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
   const totalErrorsRef = useRef(0);
   const startedAtRef = useRef<number | null>(null);
   const samplesRef = useRef<SecondSample[]>([]);
+  const finishedRef = useRef(false);
 
   useEffect(() => {
     typedRef.current = typed;
@@ -88,9 +103,10 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
     (
       nextDuration = duration,
       nextDiff = difficulty,
-      nextOpts: TestContentOptions = contentOpts
+      nextOpts: TestContentOptions = contentOpts,
+      shouldFocus = true
     ) => {
-      const wordTarget = Math.max(90, Math.min(350, Math.round(nextDuration * 2.8)));
+      const wordTarget = Math.max(90, Math.min(1200, Math.round(nextDuration * 2.2)));
       const fresh = generateTestText(nextDiff, wordTarget, nextOpts, textRef.current);
       setText(fresh);
       textRef.current = fresh;
@@ -105,7 +121,10 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
       setTotalKeystrokes(0);
       secErrorsRef.current = 0;
       startedAtRef.current = null;
-      window.setTimeout(() => inputRef.current?.focus(), 30);
+      finishedRef.current = false;
+      if (shouldFocus) {
+        window.setTimeout(() => inputRef.current?.focus(), 30);
+      }
     },
     [duration, difficulty, contentOpts]
   );
@@ -115,12 +134,18 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
     true
   );
 
-  const applyCustomTime = (rawVal: string) => {
-    setCustomSecondsInput(rawVal);
+  const commitCustomMinutes = (rawVal: string, focusTyping = false) => {
     const parsed = parseInt(rawVal, 10);
-    if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 600) {
-      setDuration(parsed);
-      resetTest(parsed, difficulty, contentOpts);
+    const validMins = Number.isFinite(parsed)
+      ? Math.max(1, Math.min(30, parsed))
+      : Math.max(1, Math.round(duration / 60));
+    setCustomMinutesInput(String(validMins));
+    const secs = validMins * 60;
+    if (secs !== duration) {
+      setDuration(secs);
+      resetTest(secs, difficulty, contentOpts, focusTyping);
+    } else if (focusTyping) {
+      window.setTimeout(() => inputRef.current?.focus(), 20);
     }
   };
 
@@ -148,16 +173,30 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
 
   const finishTest = useCallback(
     (actualElapsedSec: number) => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
       setStatus('FINISHED');
-      soundEngine.playVictory();
+      if (!examMode) {
+        soundEngine.playVictory();
+      }
 
-      const { netWpm, rawWpm, accuracy } = computeMetrics(
+      const mins = Math.max(actualElapsedSec / 60, 1 / 60);
+      const baseMetrics = computeMetrics(
         typedRef.current,
         textRef.current,
         actualElapsedSec,
         totalKeystrokesRef.current,
         totalErrorsRef.current
       );
+      const examEval = examMode ? evaluateFinalExam(typedRef.current, textRef.current) : null;
+      const netWpm = examEval
+        ? Math.max(0, Math.round(examEval.correctChars / 5 / mins))
+        : baseMetrics.netWpm;
+      const rawWpm = examEval
+        ? Math.max(netWpm, Math.round(typedRef.current.length / 5 / mins))
+        : baseMetrics.rawWpm;
+      const accuracy = examEval ? examEval.accuracy : baseMetrics.accuracy;
+      const finalErrors = examEval ? examEval.finalErrors : totalErrorsRef.current;
 
       const wpmVals = samplesRef.current.map((s) => s.wpm).filter((v) => v > 0);
       let consistency = accuracy;
@@ -180,12 +219,12 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
           score: Math.round(netWpm * (accuracy / 100) * 12),
           difficulty,
           durationSec: Math.max(1, actualElapsedSec),
-          errors: totalErrorsRef.current,
+          errors: finalErrors,
           consistency,
         }).catch(() => {});
       }
     },
-    [computeMetrics, difficulty, onTestComplete]
+    [computeMetrics, difficulty, examMode, onTestComplete]
   );
 
   useEffect(() => {
@@ -214,22 +253,20 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
       samplesRef.current = [...samplesRef.current, sample];
       setSamples(samplesRef.current);
 
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          finishTest(duration);
-          return 0;
-        }
-        return prev - 1;
-      });
+      const remaining = Math.max(0, duration - elapsedSec);
+      setTimeLeft(remaining);
+      if (remaining <= 0) {
+        window.clearInterval(timer);
+        finishTest(duration);
+      }
     }, 1000);
 
     return () => window.clearInterval(timer);
   }, [status, duration, computeMetrics, finishTest]);
 
-  const handleTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleTyping = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     if (status === 'FINISHED') return;
-    const nextVal = e.target.value;
+    const nextVal = e.target.value.replace(/\r?\n/g, ' ');
 
     if (status === 'IDLE' && nextVal.length > 0) {
       startedAtRef.current = Date.now();
@@ -247,8 +284,10 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
         secErrorsRef.current += 1;
         const keyLabel = expectedChar === ' ' ? 'Space' : expectedChar;
         setMistakeMap((prev) => ({ ...prev, [keyLabel]: (prev[keyLabel] || 0) + 1 }));
-        soundEngine.playError();
-      } else {
+        if (!examMode) {
+          soundEngine.playError();
+        }
+      } else if (!examMode) {
         soundEngine.playKeyClick();
       }
     }
@@ -264,11 +303,29 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
     }
   };
 
+  const examEvaluation = useMemo(() => {
+    if (status !== 'FINISHED' || !examMode) return null;
+    return evaluateFinalExam(typed, text);
+  }, [status, examMode, typed, text]);
+
   const elapsedNow = status === 'IDLE' ? 0 : Math.max(1, duration - timeLeft);
-  const liveMetrics = useMemo(
-    () => computeMetrics(typed, text, Math.max(1, elapsedNow), totalKeystrokes, totalErrors),
-    [computeMetrics, typed, text, elapsedNow, totalKeystrokes, totalErrors]
-  );
+  const liveMetrics = useMemo(() => {
+    const base = computeMetrics(typed, text, Math.max(1, elapsedNow), totalKeystrokes, totalErrors);
+    if (status === 'FINISHED' && examEvaluation) {
+      const mins = Math.max(Math.max(1, duration - timeLeft) / 60, 1 / 60);
+      const netWpm = Math.max(0, Math.round(examEvaluation.correctChars / 5 / mins));
+      const rawWpm = Math.max(netWpm, Math.round(typed.length / 5 / mins));
+      return {
+        netWpm,
+        rawWpm,
+        accuracy: examEvaluation.accuracy,
+        correctChars: examEvaluation.correctChars,
+      };
+    }
+    return base;
+  }, [computeMetrics, typed, text, elapsedNow, totalKeystrokes, totalErrors, status, examEvaluation, duration, timeLeft]);
+
+  const displayErrors = status === 'FINISHED' && examEvaluation ? examEvaluation.finalErrors : totalErrors;
 
   const consistencyScore = useMemo(() => {
     const vals = samples.map((s) => s.wpm).filter((v) => v > 0);
@@ -278,13 +335,12 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
     return Math.max(20, Math.min(100, Math.round(100 - (std / Math.max(mean, 1)) * 100)));
   }, [samples, liveMetrics.accuracy]);
 
-  const problemKeys = useMemo(
-    () =>
-      Object.entries(mistakeMap)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 6),
-    [mistakeMap]
-  );
+  const problemKeys = useMemo(() => {
+    const source = status === 'FINISHED' && examEvaluation ? examEvaluation.weakMap : mistakeMap;
+    return Object.entries(source)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6);
+  }, [status, examEvaluation, mistakeMap]);
 
   const chartData = useMemo(() => {
     if (samples.length < 2) return null;
@@ -322,6 +378,8 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
     { key: 'includeSymbols', label: 'Symbols' },
   ];
 
+  const wordReview = examEvaluation?.review ?? [];
+
   return (
     <section className="space-y-5">
       {/* Unified Minimal Control Bar: Time (+ Custom) | Content Toggles | Level */}
@@ -350,11 +408,12 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
               type="button"
               onClick={() => {
                 setIsCustomTime(true);
-                const parsed = parseInt(customSecondsInput, 10);
-                const valid = Number.isFinite(parsed) && parsed >= 5 && parsed <= 600 ? parsed : 45;
-                setCustomSecondsInput(String(valid));
-                setDuration(valid);
-                resetTest(valid, difficulty, contentOpts);
+                const parsed = parseInt(customMinutesInput, 10);
+                const validMins = Number.isFinite(parsed) && parsed >= 1 && parsed <= 30 ? parsed : 5;
+                setCustomMinutesInput(String(validMins));
+                const secs = validMins * 60;
+                setDuration(secs);
+                resetTest(secs, difficulty, contentOpts);
               }}
               className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 isCustomTime ? 'bg-[#E11D48] text-white' : 'text-slate-400 hover:text-white'
@@ -365,17 +424,24 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
           </div>
 
           {isCustomTime && (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <input
                 type="number"
-                min={5}
-                max={600}
-                value={customSecondsInput}
-                onChange={(e) => applyCustomTime(e.target.value)}
-                aria-label="Custom seconds"
+                min={1}
+                max={30}
+                value={customMinutesInput}
+                onChange={(e) => setCustomMinutesInput(e.target.value)}
+                onBlur={() => commitCustomMinutes(customMinutesInput, false)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitCustomMinutes(customMinutesInput, true);
+                  }
+                }}
+                aria-label="Custom minutes"
                 className="w-16 px-2 py-1 rounded-md bg-[#0B0F17] border border-slate-700 focus:border-[#E11D48] font-mono-tabular text-xs text-white focus:outline-none"
               />
-              <span className="text-xs text-slate-500">s</span>
+              <span className="text-xs text-slate-400">min</span>
             </div>
           )}
 
@@ -403,24 +469,44 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-[#0B0F17] border border-slate-800 rounded-lg">
-          {(['beginner', 'intermediate', 'pro'] as Difficulty[]).map((level) => (
-            <button
-              key={level}
-              type="button"
-              onClick={() => {
-                setDifficulty(level);
-                resetTest(duration, level, contentOpts);
-              }}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap cursor-pointer ${
-                difficulty === level
-                  ? 'bg-slate-200 text-slate-950'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {level}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setExamMode((prev) => !prev);
+              resetTest(duration, difficulty, contentOpts);
+            }}
+            aria-pressed={examMode}
+            title="Hide mistakes & live stats until time ends"
+            className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              examMode
+                ? 'bg-amber-500/15 border-amber-400/70 text-amber-300'
+                : 'bg-[#0B0F17] border-slate-800 text-slate-400 hover:text-white'
+            }`}
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+            Exam Mode
+          </button>
+
+          <div className="flex items-center gap-1 p-1 bg-[#0B0F17] border border-slate-800 rounded-lg">
+            {(['beginner', 'intermediate', 'pro'] as Difficulty[]).map((level) => (
+              <button
+                key={level}
+                type="button"
+                onClick={() => {
+                  setDifficulty(level);
+                  resetTest(duration, level, contentOpts);
+                }}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap cursor-pointer ${
+                  difficulty === level
+                    ? 'bg-slate-200 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {level}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -432,23 +518,32 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
               <div>
                 <span className="text-slate-500 mr-1.5">TIME</span>
                 <strong className={`text-xl ${timeLeft <= 5 ? 'text-rose-400' : 'text-amber-400'}`}>
-                  {timeLeft}s
+                  {formatTimer(timeLeft)}
                 </strong>
               </div>
-              <div>
-                <span className="text-slate-500 mr-1.5">WPM</span>
-                <strong className="text-xl text-white">
-                  {status === 'IDLE' ? 0 : liveMetrics.netWpm}
-                </strong>
-              </div>
-              <div>
-                <span className="text-slate-500 mr-1.5">ACC</span>
-                <strong className="text-xl text-emerald-400">{liveMetrics.accuracy}%</strong>
-              </div>
-              <div>
-                <span className="text-slate-500 mr-1.5">ERR</span>
-                <strong className="text-xl text-slate-300">{totalErrors}</strong>
-              </div>
+              {examMode ? (
+                <span className="text-xs font-sans text-amber-300/90 flex items-center gap-1.5">
+                  <EyeOff className="w-3.5 h-3.5" />
+                  Exam Mode · Results hidden until time ends
+                </span>
+              ) : (
+                <>
+                  <div>
+                    <span className="text-slate-500 mr-1.5">WPM</span>
+                    <strong className="text-xl text-white">
+                      {status === 'IDLE' ? 0 : liveMetrics.netWpm}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 mr-1.5">ACC</span>
+                    <strong className="text-xl text-emerald-400">{liveMetrics.accuracy}%</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 mr-1.5">ERR</span>
+                    <strong className="text-xl text-slate-300">{totalErrors}</strong>
+                  </div>
+                </>
+              )}
             </div>
 
             <button
@@ -466,42 +561,56 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
             </button>
           </div>
 
-          <div
-            onClick={() => inputRef.current?.focus()}
-            className="surface-card border border-slate-800/80 rounded-xl p-6 sm:p-8 space-y-6 cursor-text"
-          >
-            <div className="font-mono text-xl sm:text-2xl leading-relaxed tracking-wide select-none break-words">
-              {visibleSlice.slice.split('').map((char, offset) => {
-                const absIndex = visibleSlice.start + offset;
-                const typedChar = typed[absIndex];
-                let cls = 'text-slate-500';
-                if (typedChar !== undefined) {
-                  cls =
-                    typedChar === char
-                      ? 'text-emerald-400'
-                      : 'text-rose-400 bg-rose-500/20 rounded-sm';
-                } else if (absIndex === typed.length) {
-                  cls = 'text-white border-b-2 border-[#E11D48] animate-caret';
-                }
-                return (
-                  <span key={absIndex} className={cls}>
-                    {char}
-                  </span>
-                );
-              })}
-            </div>
+          <div className="surface-card border border-slate-800/80 rounded-xl p-6 sm:p-8 space-y-5">
+            {examMode ? (
+              <div
+                onClick={() => inputRef.current?.focus()}
+                className="font-mono text-lg sm:text-xl leading-relaxed tracking-wide text-slate-200 select-none break-words max-h-[240px] overflow-y-auto pr-2 cursor-text"
+              >
+                {text}
+              </div>
+            ) : (
+              <div
+                onClick={() => inputRef.current?.focus()}
+                className="font-mono text-xl sm:text-2xl leading-relaxed tracking-wide select-none break-words cursor-text"
+              >
+                {visibleSlice.slice.split('').map((char, offset) => {
+                  const absIndex = visibleSlice.start + offset;
+                  const typedChar = typed[absIndex];
+                  let cls = 'text-slate-500';
+                  if (typedChar !== undefined) {
+                    cls =
+                      typedChar === char
+                        ? 'text-emerald-400'
+                        : 'text-rose-400 bg-rose-500/20 rounded-sm';
+                  } else if (absIndex === typed.length) {
+                    cls = 'text-white border-b-2 border-[#E11D48] animate-caret';
+                  }
+                  return (
+                    <span key={absIndex} className={cls}>
+                      {char}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
 
-            <input
+            <textarea
               ref={inputRef}
-              type="text"
+              rows={4}
               value={typed}
               onChange={handleTyping}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                }
+              }}
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="off"
               spellCheck={false}
-              placeholder="Start typing..."
-              className="w-full px-4 py-3 rounded-lg bg-[#0B0F17] border border-slate-800 focus:border-[#E11D48] font-mono text-sm text-white placeholder:text-slate-600 focus:outline-none transition-colors"
+              placeholder="Start typing here..."
+              className="w-full min-h-[150px] p-4 sm:p-5 rounded-lg bg-[#0B0F17] border border-slate-700/80 focus:border-[#E11D48] font-mono text-lg sm:text-xl leading-relaxed text-white placeholder:text-slate-600 focus:outline-none transition-colors resize-y"
             />
 
             <div className="flex justify-end text-[11px] font-mono-tabular text-slate-500">
@@ -520,11 +629,16 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
       {status === 'FINISHED' && (
         <div className="surface-card border border-slate-800/80 rounded-xl p-6 space-y-6 animate-pop-in">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-2 text-white">
+            <div className="flex flex-wrap items-center gap-2.5 text-white">
               <BarChart3 className="w-5 h-5 text-[#E11D48]" />
               <h2 className="font-display text-2xl font-bold">
-                {duration}s · {difficulty.charAt(0).toUpperCase() + difficulty.slice(1)}
+                {formatDurationLabel(duration)} · {difficulty.charAt(0).toUpperCase() + difficulty.slice(1)}
               </h2>
+              {examMode && (
+                <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/50 text-[11px] font-medium text-amber-300">
+                  Exam Mode
+                </span>
+              )}
             </div>
             <button
               type="button"
@@ -619,19 +733,20 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
                 />
                 <path d={chartData.wpmPath} fill="none" stroke="#E11D48" strokeWidth="2.5" />
 
-                {samples.map((s, idx) =>
-                  s.errorsInSec > 0 ? (
-                    <circle
-                      key={idx}
-                      cx={chartData.toX(idx)}
-                      cy={chartData.toY(s.wpm)}
-                      r="4"
-                      fill="#F59E0B"
-                      stroke="#0B0F17"
-                      strokeWidth="1.5"
-                    />
-                  ) : null
-                )}
+                {!examMode &&
+                  samples.map((s, idx) =>
+                    s.errorsInSec > 0 ? (
+                      <circle
+                        key={idx}
+                        cx={chartData.toX(idx)}
+                        cy={chartData.toY(s.wpm)}
+                        r="4"
+                        fill="#F59E0B"
+                        stroke="#0B0F17"
+                        strokeWidth="1.5"
+                      />
+                    ) : null
+                  )}
               </svg>
             </div>
           )}
@@ -639,7 +754,7 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-4 text-xs font-mono-tabular text-slate-400">
             <div className="flex flex-wrap items-center gap-4">
               <span>Correct <strong className="text-emerald-400">{liveMetrics.correctChars}</strong></span>
-              <span>Errors <strong className="text-rose-400">{totalErrors}</strong></span>
+              <span>Errors <strong className="text-rose-400">{displayErrors}</strong></span>
               {problemKeys.length > 0 && (
                 <span>
                   Weak:{' '}
@@ -653,6 +768,31 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
               )}
             </div>
           </div>
+
+          {examMode && wordReview.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-slate-800/80">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span className="font-medium text-slate-300">Exam Review</span>
+                <span>
+                  <strong className="text-emerald-400">{wordReview.filter((w) => w.ok).length}</strong>/{wordReview.length} words correct
+                </span>
+              </div>
+              <div className="p-4 rounded-lg bg-[#0B0F17] border border-slate-800/80 font-mono text-sm leading-relaxed flex flex-wrap gap-x-2.5 gap-y-1.5 max-h-48 overflow-y-auto">
+                {wordReview.map((item, idx) =>
+                  item.ok ? (
+                    <span key={idx} className="text-emerald-400/90">
+                      {item.expected}
+                    </span>
+                  ) : (
+                    <span key={idx} className="text-rose-400 bg-rose-500/15 rounded px-1">
+                      <span className="line-through">{item.actual}</span>
+                      <span className="text-slate-400 ml-1">({item.expected})</span>
+                    </span>
+                  )
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -707,7 +847,7 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
                 {history.slice(0, 6).map((row) => (
                   <tr key={row.id}>
                     <td className="py-2 pr-4 text-slate-300 capitalize">
-                      {row.mode} · {row.difficulty}
+                      {row.mode === 'hindi-test' ? 'Hindi Mangal' : row.mode} · {row.difficulty}
                     </td>
                     <td className="py-2 pr-4 font-mono-tabular text-right font-semibold text-white">
                       {row.wpm}

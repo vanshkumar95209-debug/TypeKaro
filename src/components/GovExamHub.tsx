@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
-  Eye,
   EyeOff,
   RotateCcw,
   ShieldAlert,
@@ -13,7 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { GOV_EXAMS } from '../data/govExams';
-import { soundEngine } from '../lib/sound';
+import { evaluateFinalExam } from '../lib/examAccuracy';
 import { useTabEnterRestart } from '../lib/useTabEnterRestart';
 import type {
   Difficulty,
@@ -62,7 +61,6 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
   const [selectedExamId, setSelectedExamId] = useState<GovExamId>('ssc-chsl');
   const [selectedTestNum, setSelectedTestNum] = useState<number>(1);
   const [stage, setStage] = useState<ExamStage>('CATALOG');
-  const [liveHighlight, setLiveHighlight] = useState<boolean>(true);
 
   // Active exam session state
   const [typed, setTyped] = useState('');
@@ -77,7 +75,6 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
   const [samples, setSamples] = useState<SecondSample[]>([]);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const activeCharRef = useRef<HTMLSpanElement | null>(null);
   const passageBoxRef = useRef<HTMLDivElement | null>(null);
   const typedRef = useRef('');
   const passageRef = useRef('');
@@ -116,20 +113,6 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     };
   }, []);
-
-  // Auto-scroll active character gently into view inside the passage container
-  useEffect(() => {
-    if (stage !== 'RUNNING') return;
-    const activeEl = activeCharRef.current;
-    const container = passageBoxRef.current;
-    if (!activeEl || !container) return;
-
-    const topRel = activeEl.offsetTop - container.offsetTop;
-    const targetScroll = Math.max(0, topRel - container.clientHeight * 0.35);
-    if (Math.abs(container.scrollTop - targetScroll) > 36) {
-      container.scrollTo({ top: targetScroll, behavior: 'smooth' });
-    }
-  }, [typed.length, stage]);
 
   const examStats = useMemo(() => {
     let passed = 0;
@@ -239,32 +222,37 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
       setStage('RESULT');
 
       const finalTyped = typedRef.current;
-      const metrics = computeExamMetrics(
-        finalTyped,
-        passageRef.current,
-        safeElapsed,
-        totalKeystrokesRef.current
-      );
+      const mins = Math.max(safeElapsed / 60, 1 / 60);
+      const examEval = evaluateFinalExam(finalTyped, passageRef.current);
+      const netWpm = Math.max(0, Math.round(examEval.correctChars / 5 / mins));
+      const grossWpm = Math.max(netWpm, Math.round(finalTyped.length / 5 / mins));
+      const accuracy =
+        examEval.comparedChars > 0
+          ? Number(
+              Math.max(
+                0,
+                Math.min(
+                  100,
+                  ((examEval.comparedChars - examEval.finalErrors) / examEval.comparedChars) * 100
+                )
+              ).toFixed(1)
+            )
+          : 100;
+      const errorPercent = Number(Math.max(0, 100 - accuracy).toFixed(1));
 
       const passed =
-        metrics.netWpm >= exam.requiredWpm &&
-        metrics.accuracy >= exam.requiredAccuracy &&
+        netWpm >= exam.requiredWpm &&
+        accuracy >= exam.requiredAccuracy &&
         finalTyped.length >= 25;
-
-      if (passed) {
-        soundEngine.playVictory();
-      } else {
-        soundEngine.playError();
-      }
 
       const attempt: GovExamAttempt = {
         examId: exam.id,
         testId: currentTest.id,
         testNumber: currentTest.testNumber,
-        wpm: metrics.netWpm,
-        rawWpm: metrics.grossWpm,
-        accuracy: metrics.accuracy,
-        errorPercent: metrics.errorPercent,
+        wpm: netWpm,
+        rawWpm: grossWpm,
+        accuracy,
+        errorPercent,
         keystrokes: finalTyped.length,
         passed,
         completedAtMs: Date.now(),
@@ -272,7 +260,7 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
       onSaveAttempt(attempt);
 
       const wpmVals = samplesRef.current.map((s) => s.wpm).filter((v) => v > 0);
-      let consistency = Math.round(metrics.accuracy);
+      let consistency = Math.round(accuracy);
       if (wpmVals.length >= 2) {
         const mean = wpmVals.reduce((a, b) => a + b, 0) / wpmVals.length;
         const variance =
@@ -283,20 +271,20 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
         );
       }
 
-      if (metrics.netWpm > 0) {
+      if (netWpm > 0) {
         onRecordRun({
-          wpm: metrics.netWpm,
-          rawWpm: metrics.grossWpm,
-          accuracy: Math.round(metrics.accuracy),
-          score: Math.round(metrics.netWpm * (metrics.accuracy / 100) * 14),
+          wpm: netWpm,
+          rawWpm: grossWpm,
+          accuracy: Math.round(accuracy),
+          score: Math.round(netWpm * (accuracy / 100) * 14),
           difficulty: exam.difficulty,
           durationSec: safeElapsed,
-          errors: metrics.wrongChars,
+          errors: examEval.finalErrors,
           consistency,
         }).catch(() => {});
       }
     },
-    [computeExamMetrics, currentTest.id, currentTest.testNumber, exam, onRecordRun, onSaveAttempt]
+    [currentTest.id, currentTest.testNumber, exam, onRecordRun, onSaveAttempt]
   );
 
   // Exam countdown timer
@@ -326,14 +314,12 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
       samplesRef.current = [...samplesRef.current, sample];
       setSamples(samplesRef.current);
 
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          finishExamSession(exam.durationSec);
-          return 0;
-        }
-        return prev - 1;
-      });
+      const remaining = Math.max(0, exam.durationSec - elapsedSec);
+      setTimeLeft(remaining);
+      if (remaining <= 0) {
+        window.clearInterval(timer);
+        finishExamSession(exam.durationSec);
+      }
     }, 1000);
 
     return () => window.clearInterval(timer);
@@ -347,7 +333,6 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
 
     if ((e.key === 'Backspace' || e.key === 'Delete') && !exam.backspaceAllowed) {
       e.preventDefault();
-      soundEngine.playError();
       setBackspaceNotice(true);
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
       noticeTimerRef.current = window.setTimeout(() => setBackspaceNotice(false), 1800);
@@ -365,7 +350,6 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
 
     // Enforce disabled backspace even on mobile/virtual keyboards
     if (!exam.backspaceAllowed && nextVal.length < typed.length) {
-      soundEngine.playError();
       setBackspaceNotice(true);
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
       noticeTimerRef.current = window.setTimeout(() => setBackspaceNotice(false), 1800);
@@ -390,13 +374,11 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
         secErrorsRef.current += 1;
         const label = expectedChar === ' ' ? 'Space' : expectedChar;
         setMistakeMap((prev) => ({ ...prev, [label]: (prev[label] || 0) + 1 }));
-        soundEngine.playError();
-      } else {
-        soundEngine.playKeyClick();
       }
     }
 
     setTyped(nextVal);
+    typedRef.current = nextVal;
 
     if (nextVal.length >= currentTest.passage.length) {
       const elapsedSec = Math.max(
@@ -414,29 +396,54 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
         ? Math.max(1, exam.durationSec - timeLeft)
         : 0;
 
-  const liveMetrics = useMemo(
-    () =>
-      computeExamMetrics(
-        typed,
-        currentTest.passage,
-        Math.max(1, elapsedNow),
-        totalKeystrokes
-      ),
-    [computeExamMetrics, typed, currentTest.passage, elapsedNow, totalKeystrokes]
-  );
+  const examEvaluation = useMemo(() => {
+    if (stage !== 'RESULT') return null;
+    return evaluateFinalExam(typed, currentTest.passage);
+  }, [stage, typed, currentTest.passage]);
+
+  const liveMetrics = useMemo(() => {
+    if (stage === 'RESULT' && examEvaluation) {
+      const mins = Math.max(Math.max(1, elapsedRecorded) / 60, 1 / 60);
+      const netWpm = Math.max(0, Math.round(examEvaluation.correctChars / 5 / mins));
+      const grossWpm = Math.max(netWpm, Math.round(typed.length / 5 / mins));
+      const accuracy =
+        examEvaluation.comparedChars > 0
+          ? Number(
+              Math.max(
+                0,
+                Math.min(
+                  100,
+                  ((examEvaluation.comparedChars - examEvaluation.finalErrors) /
+                    examEvaluation.comparedChars) *
+                    100
+                )
+              ).toFixed(1)
+            )
+          : 100;
+      const errorPercent = Number(Math.max(0, 100 - accuracy).toFixed(1));
+      return {
+        netWpm,
+        grossWpm,
+        accuracy,
+        errorPercent,
+        correctChars: examEvaluation.correctChars,
+        wrongChars: examEvaluation.finalErrors,
+      };
+    }
+    return computeExamMetrics(typed, currentTest.passage, Math.max(1, elapsedNow), totalKeystrokes);
+  }, [stage, examEvaluation, elapsedRecorded, typed, currentTest.passage, computeExamMetrics, elapsedNow, totalKeystrokes]);
 
   const finalPassed =
     liveMetrics.netWpm >= exam.requiredWpm &&
     liveMetrics.accuracy >= exam.requiredAccuracy &&
     typed.length >= 25;
 
-  const problemKeys = useMemo(
-    () =>
-      Object.entries(mistakeMap)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 6),
-    [mistakeMap]
-  );
+  const problemKeys = useMemo(() => {
+    const source = stage === 'RESULT' && examEvaluation ? examEvaluation.weakMap : mistakeMap;
+    return Object.entries(source)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6);
+  }, [stage, examEvaluation, mistakeMap]);
 
   const chartData = useMemo(() => {
     if (samples.length < 2) return null;
@@ -695,23 +702,14 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
             </div>
           )}
 
-          {/* Mode Toggle & Primary CTA */}
+          {/* Strict Exam Mode Info & Primary CTA */}
           <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-800/70">
-            <button
-              type="button"
-              onClick={() => setLiveHighlight((prev) => !prev)}
-              className="flex items-center gap-2 text-xs text-slate-300 hover:text-white transition-colors cursor-pointer"
-            >
-              {liveHighlight ? (
-                <Eye className="w-4 h-4 text-emerald-400" />
-              ) : (
-                <EyeOff className="w-4 h-4 text-slate-500" />
-              )}
+            <div className="flex items-center gap-2 text-xs text-amber-300">
+              <EyeOff className="w-4 h-4 shrink-0" />
               <span>
-                Live Error Highlight:{' '}
-                <strong className="text-white">{liveHighlight ? 'On' : 'Off (Exam Strict)'}</strong>
+                Strict Exam Mode · Live errors, stats &amp; sound stay off until time ends
               </span>
-            </button>
+            </div>
 
             <div className="flex items-center gap-3">
               <button
@@ -755,39 +753,10 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
                   {formatClock(timeLeft)}
                 </strong>
               </div>
-              <div>
-                <span className="text-slate-500 mr-1.5">WPM</span>
-                <strong
-                  className={`text-lg ${
-                    !hasStarted
-                      ? 'text-white'
-                      : liveMetrics.netWpm >= exam.requiredWpm
-                        ? 'text-emerald-400'
-                        : 'text-white'
-                  }`}
-                >
-                  {hasStarted ? liveMetrics.netWpm : 0}
-                </strong>
-                <span className="text-slate-500">/{exam.requiredWpm}</span>
-              </div>
-              <div>
-                <span className="text-slate-500 mr-1.5">ACC</span>
-                <strong
-                  className={`text-lg ${
-                    liveMetrics.accuracy >= exam.requiredAccuracy
-                      ? 'text-emerald-400'
-                      : 'text-rose-400'
-                  }`}
-                >
-                  {liveMetrics.accuracy}%
-                </strong>
-                <span className="text-slate-500">/{exam.requiredAccuracy}%</span>
-              </div>
-              <div>
-                <span className="text-slate-500 mr-1.5">KEYS</span>
-                <strong className="text-lg text-slate-200">{typed.length}</strong>
-                <span className="text-slate-500">/{exam.targetKeystrokes}</span>
-              </div>
+              <span className="text-xs font-sans text-amber-300/90 flex items-center gap-1.5">
+                <EyeOff className="w-3.5 h-3.5" />
+                Exam Mode · Sound Off
+              </span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -830,59 +799,22 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
             </div>
           </div>
 
-          {/* Exam Passage & Typing Sheet */}
-          <div
-            onClick={() => textareaRef.current?.focus()}
-            className="surface-card border border-slate-800/80 rounded-xl p-5 sm:p-6 space-y-4 cursor-text"
-          >
-            {/* Progress hairline */}
-            <div className="h-1 w-full bg-[#0B0F17] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-[#E11D48] transition-all duration-150"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-
-            {/* Scrollable Exam Passage */}
+          {/* Exam Passage & Typing Sheet (Strict Exam Mode: uniform plain text, no progress giveaways) */}
+          <div className="surface-card border border-slate-800/80 rounded-xl p-5 sm:p-6 space-y-5">
+            {/* Scrollable Plain Exam Passage */}
             <div
               ref={passageBoxRef}
-              className="max-h-[260px] overflow-y-auto pr-2 font-mono text-lg sm:text-xl leading-relaxed tracking-wide select-none break-words"
+              onClick={() => textareaRef.current?.focus()}
+              className="max-h-[260px] overflow-y-auto pr-2 font-mono text-lg sm:text-xl leading-relaxed tracking-wide text-slate-200 select-none break-words cursor-text"
             >
-              {currentTest.passage.split('').map((char, idx) => {
-                const typedChar = typed[idx];
-                const isActive = idx === typed.length;
-                let cls = 'text-slate-500';
-
-                if (typedChar !== undefined) {
-                  if (liveHighlight) {
-                    cls =
-                      typedChar === char
-                        ? 'text-emerald-400'
-                        : 'text-rose-400 bg-rose-500/20 rounded-sm';
-                  } else {
-                    cls = 'text-slate-300';
-                  }
-                } else if (isActive) {
-                  cls = 'text-white border-b-2 border-[#E11D48] animate-caret';
-                }
-
-                return (
-                  <span
-                    key={idx}
-                    ref={isActive ? activeCharRef : null}
-                    className={cls}
-                  >
-                    {char}
-                  </span>
-                );
-              })}
+              {currentTest.passage}
             </div>
 
-            {/* Exam Typing Input Area */}
+            {/* Spacious Exam Typing Input Area */}
             <div className="space-y-2">
               <textarea
                 ref={textareaRef}
-                rows={3}
+                rows={4}
                 value={typed}
                 onKeyDown={handleKeyDown}
                 onChange={handleTypingChange}
@@ -896,9 +828,9 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
                 placeholder={
                   hasStarted
                     ? 'Continue typing...'
-                    : `Type the first character to start your ${Math.round(exam.durationSec / 60)}-minute ${exam.shortName} timer...`
+                    : `Type the first character to start your ${Math.round(exam.durationSec / 60)}-minute ${exam.shortName} exam timer...`
                 }
-                className="w-full px-4 py-3 rounded-lg bg-[#0B0F17] border border-slate-800 focus:border-[#E11D48] font-mono text-sm text-white placeholder:text-slate-600 focus:outline-none resize-none"
+                className="w-full min-h-[160px] p-4 sm:p-5 rounded-lg bg-[#0B0F17] border border-slate-700/80 focus:border-[#E11D48] font-mono text-lg sm:text-xl leading-relaxed text-white placeholder:text-slate-600 focus:outline-none resize-y"
               />
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 font-mono-tabular">
@@ -910,11 +842,11 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
                   ) : (
                     <span>
                       Target: {exam.requiredWpm} WPM · {exam.requiredAccuracy}% Acc ·{' '}
-                      {exam.backspaceAllowed ? 'Backspace On' : 'Backspace Locked'}
+                      {exam.backspaceAllowed ? 'Backspace Allowed' : 'Backspace Locked'}
                     </span>
                   )}
                 </span>
-                <span>{progressPct}% passage</span>
+                <span>Results revealed on submit or time end</span>
               </div>
             </div>
           </div>
@@ -1170,6 +1102,34 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
               </span>
             )}
           </div>
+
+          {examEvaluation && examEvaluation.review.length > 0 && (
+            <div className="space-y-2 pt-3 border-t border-slate-800/80">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span className="font-medium text-slate-300">Exam Review</span>
+                <span>
+                  <strong className="text-emerald-400">
+                    {examEvaluation.review.filter((w) => w.ok).length}
+                  </strong>
+                  /{examEvaluation.review.length} words correct
+                </span>
+              </div>
+              <div className="p-4 rounded-lg bg-[#0B0F17] border border-slate-800/80 font-mono text-sm leading-relaxed flex flex-wrap gap-x-2.5 gap-y-1.5 max-h-52 overflow-y-auto">
+                {examEvaluation.review.map((item, idx) =>
+                  item.ok ? (
+                    <span key={idx} className="text-emerald-400/90">
+                      {item.expected}
+                    </span>
+                  ) : (
+                    <span key={idx} className="text-rose-400 bg-rose-500/15 rounded px-1">
+                      <span className="line-through">{item.actual}</span>
+                      <span className="text-slate-400 ml-1">({item.expected})</span>
+                    </span>
+                  )
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>

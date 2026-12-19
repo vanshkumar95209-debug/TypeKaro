@@ -4,6 +4,7 @@
   --font-display: "Barlow Condensed", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-hindi: "Mangal", "Noto Sans Devanagari", "Nirmala UI", "Kohinoor Devanagari", sans-serif;
 }
 
 @layer base {
@@ -60,6 +61,11 @@
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.font-hindi {
+  font-family: var(--font-hindi);
+  font-feature-settings: "kern" 1, "liga" 1;
 }
 
 @keyframes shake-x {

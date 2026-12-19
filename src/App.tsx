@@ -4,6 +4,7 @@ import { TurboCircuitGame } from './components/TurboCircuitGame';
 import { ArcadeHub } from './components/ArcadeHub';
 import { FriendModeArena } from './components/FriendModeArena';
 import { TypingTestLab } from './components/TypingTestLab';
+import { HindiTypingTestLab } from './components/HindiTypingTestLab';
 import { GovExamHub } from './components/GovExamHub';
 import { soundEngine } from './lib/sound';
 import type {
@@ -14,7 +15,7 @@ import type {
   TestResultRecord,
 } from './types/game';
 
-type NavSection = 'games' | 'friends' | 'test' | 'gov-exams';
+type NavSection = 'games' | 'friends' | 'test' | 'hindi-test' | 'gov-exams';
 type GameSubView = 'racing' | 'arcade';
 
 const LOCAL_UID_KEY = 'apextype_local_uid_v1';
@@ -201,6 +202,7 @@ export default function App() {
     { id: 'games', label: 'Games' },
     { id: 'friends', label: 'Friends' },
     { id: 'test', label: 'Typing Test' },
+    { id: 'hindi-test', label: 'Hindi Test' },
     { id: 'gov-exams', label: 'Gov Exams' },
   ];
 
@@ -234,7 +236,23 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="shrink-0">
+          <div className="shrink-0 flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={toggleMute}
+              className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                muted
+                  ? 'bg-[#121826] border-rose-500/40 text-rose-400 hover:text-rose-300'
+                  : 'bg-[#121826] border-slate-800/80 text-slate-300 hover:text-white hover:border-slate-700'
+              }`}
+              aria-label={muted ? 'Unmute typing sound' : 'Mute typing sound'}
+              aria-pressed={muted}
+              title={muted ? 'Sound Muted — Click to Unmute' : 'Sound On — Click to Mute'}
+            >
+              {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{muted ? 'Muted' : 'Sound'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -296,22 +314,13 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex items-center gap-4 text-xs text-slate-400">
-              {bestWpm > 0 && (
+            {bestWpm > 0 && (
+              <div className="flex items-center gap-4 text-xs text-slate-400">
                 <span className="font-mono-tabular">
                   Best <strong className="text-white">{bestWpm} WPM</strong>
                 </span>
-              )}
-              <button
-                type="button"
-                onClick={toggleMute}
-                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-[#121826] transition-colors cursor-pointer"
-                aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-                title={muted ? 'Unmute audio' : 'Mute audio'}
-              >
-                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              </button>
-            </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -341,6 +350,14 @@ export default function App() {
             history={history}
             onClearHistory={handleClearHistory}
             onTestComplete={(res) => recordRun('test', res)}
+          />
+        )}
+
+        {activeNav === 'hindi-test' && (
+          <HindiTypingTestLab
+            history={history}
+            onClearHistory={handleClearHistory}
+            onTestComplete={(res) => recordRun('hindi-test', res)}
           />
         )}
 
