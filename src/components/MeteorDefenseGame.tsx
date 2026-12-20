@@ -744,7 +744,7 @@ export const MeteorDefenseGame: React.FC<MeteorDefenseGameProps> = ({
         )}
       </div>
 
-      <div className="relative h-[400px] rounded-xl overflow-hidden border border-slate-800/90 bg-[#060913] shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
+      <div className="relative h-[340px] sm:h-[400px] lg:h-[clamp(440px,62vh,680px)] rounded-xl overflow-hidden border border-slate-800/90 bg-[#060913] shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
         {/* Isolated WebGL mount container */}
         <div ref={mountRef} className="w-full h-full" aria-label="3D Meteor Defense orbital arena" />
 

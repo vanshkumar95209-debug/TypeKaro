@@ -962,7 +962,7 @@ export const SkylineRunnerGame: React.FC<SkylineRunnerGameProps> = ({
         }`}
       >
         {/* Dedicated Three.js 3D WebGL mount */}
-        <div ref={mountRef} className="w-full h-[390px] block bg-[#060A14]" />
+        <div ref={mountRef} className="w-full h-[330px] sm:h-[390px] lg:h-[clamp(440px,62vh,680px)] block bg-[#060A14]" />
 
         {/* Projected 3D Obstacle Word Plates */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden">

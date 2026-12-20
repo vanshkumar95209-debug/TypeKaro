@@ -1,9 +1,44 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Flag, RotateCcw, Trophy, Zap } from 'lucide-react';
+import {
+  Building2,
+  Coins,
+  Flag,
+  Moon,
+  RotateCcw,
+  ShoppingBag,
+  Snowflake,
+  Sparkles,
+  Sun,
+  Trees,
+  Trophy,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react';
 import { RaceTrackCanvas, type TrackRacer } from './RaceTrackCanvas';
+import { TurboCarShop } from './TurboCarShop';
 import { pickFreshRacePassage } from '../data/typingContent';
+import {
+  FIRST_PLACE_COINS,
+  loadTurboGarage,
+  RACE_CAR_LOOKUP,
+  saveTurboGarage,
+  type RaceCarId,
+  type TurboGarageSave,
+} from '../lib/raceCarCatalog';
+import { RACE_MAPS, type RaceMapId } from '../lib/raceMaps';
+import { racingAudio } from '../lib/racingAudio';
 import { useTabEnterRestart } from '../lib/useTabEnterRestart';
 import { CAR_PALETTES, type CarColor, type Difficulty } from '../types/game';
+
+const MAP_ICONS: Record<RaceMapId, React.ReactNode> = {
+  city: <Building2 className="w-3.5 h-3.5" />,
+  forest: <Trees className="w-3.5 h-3.5" />,
+  ice: <Snowflake className="w-3.5 h-3.5" />,
+  space: <Sparkles className="w-3.5 h-3.5" />,
+  moon: <Moon className="w-3.5 h-3.5" />,
+  sun: <Sun className="w-3.5 h-3.5" />,
+};
 
 interface TurboCircuitGameProps {
   playerName: string;
@@ -27,16 +62,32 @@ interface AiBot {
   id: string;
   name: string;
   carColor: CarColor;
+  carModelId: RaceCarId;
   targetWpm: number;
   progress: number;
   wpm: number;
   finishRank: number | null;
 }
 
-const DIFFICULTY_META: Record<Difficulty, { label: string; botRange: [number, number, number] }> = {
-  beginner: { label: 'Beginner', botRange: [26, 34, 42] },
-  intermediate: { label: 'Intermediate', botRange: [48, 60, 72] },
-  pro: { label: 'Pro', botRange: [76, 92, 108] },
+const DIFFICULTY_META: Record<
+  Difficulty,
+  { label: string; botRange: [number, number, number]; botCars: [RaceCarId, RaceCarId, RaceCarId] }
+> = {
+  beginner: {
+    label: 'Beginner',
+    botRange: [26, 34, 42],
+    botCars: ['apex_gt', 'muscle_v8', 'rally_rs'],
+  },
+  intermediate: {
+    label: 'Intermediate',
+    botRange: [48, 60, 72],
+    botCars: ['drift_jdm', 'truck_titan', 'cyber_wedge'],
+  },
+  pro: {
+    label: 'Pro',
+    botRange: [76, 92, 108],
+    botCars: ['lemans_lmp', 'f1_aero', 'hyper_jet'],
+  },
 };
 
 export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
@@ -62,6 +113,11 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
   const [stallActive, setStallActive] = useState(false);
   const [playerRank, setPlayerRank] = useState<number | null>(null);
   const [bots, setBots] = useState<AiBot[]>([]);
+  const [sfxMuted, setSfxMuted] = useState(() => racingAudio.isMuted());
+  const [selectedMap, setSelectedMap] = useState<RaceMapId>('city');
+  const [garage, setGarage] = useState<TurboGarageSave>(() => loadTurboGarage());
+  const [shopOpen, setShopOpen] = useState(false);
+  const [lastCoinsEarned, setLastCoinsEarned] = useState<number>(0);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const startTimeRef = useRef<number | null>(null);
@@ -94,11 +150,13 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
       (c) => c !== chosenColor
     );
     const speeds = DIFFICULTY_META[diff].botRange;
+    const botCars = DIFFICULTY_META[diff].botCars;
     const names = ['Aarav', 'Elena', 'Kenji'];
     return speeds.map((wpm, i) => ({
       id: `bot-${i}`,
       name: names[i],
       carColor: availableColors[i % availableColors.length],
+      carModelId: botCars[i],
       targetWpm: wpm,
       progress: 0,
       wpm: 0,
@@ -121,9 +179,11 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
       setBoostActive(false);
       setStallActive(false);
       setPlayerRank(null);
+      setLastCoinsEarned(0);
       finishedCountRef.current = 0;
       startTimeRef.current = null;
       setBots(buildBots(selectedDiff, carColor));
+      racingAudio.stopEngine();
       setCountdown(3);
       setPhase('COUNTDOWN');
     },
@@ -194,16 +254,19 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
     return () => {
       if (boostTimeoutRef.current) window.clearTimeout(boostTimeoutRef.current);
       if (stallTimeoutRef.current) window.clearTimeout(stallTimeoutRef.current);
+      racingAudio.stopEngine();
     };
   }, []);
 
   const triggerBoost = () => {
+    racingAudio.playBoost();
     setBoostActive(true);
     if (boostTimeoutRef.current) window.clearTimeout(boostTimeoutRef.current);
     boostTimeoutRef.current = window.setTimeout(() => setBoostActive(false), 420);
   };
 
   const triggerStall = () => {
+    racingAudio.playErrorScreech();
     setStallActive(true);
     if (stallTimeoutRef.current) window.clearTimeout(stallTimeoutRef.current);
     stallTimeoutRef.current = window.setTimeout(() => setStallActive(false), 280);
@@ -227,11 +290,17 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
         setStreakWords(0);
         setLiveAccuracy(Math.max(0, Math.round(((nextTotal - nextErrors) / nextTotal) * 100)));
         triggerStall();
+        racingAudio.triggerTypingRev(Math.max(0, liveWpm * 3.1 - 35), false, true);
         setCurrentInput(val);
         return;
       } else {
         setHasError(false);
         setLiveAccuracy(Math.max(0, Math.round(((nextTotal - errorCount) / nextTotal) * 100)));
+        racingAudio.triggerTypingRev(
+          Math.min(340, Math.max(45, Math.round(liveWpm * 3.1 + (streakWords >= 3 ? 24 : 12)))),
+          streakWords >= 3,
+          false
+        );
       }
     } else {
       const expectedPrefix = isLastWord ? targetWord : `${targetWord} `;
@@ -250,8 +319,21 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
       if (nextIndex >= words.length) {
         finishedCountRef.current += 1;
         const finalRank = finishedCountRef.current;
+        racingAudio.stopEngine();
+        racingAudio.playFinish(finalRank);
         setPlayerRank(finalRank);
         setPhase('FINISHED');
+
+        // Coins awarded STRICTLY for finishing 1st place (Beginner 100 / Intermediate 300 / Pro 500)
+        const reward = finalRank === 1 ? FIRST_PLACE_COINS[difficulty] : 0;
+        setLastCoinsEarned(reward);
+        if (reward > 0) {
+          setGarage((prev) => {
+            const next: TurboGarageSave = { ...prev, coins: prev.coins + reward };
+            saveTurboGarage(next);
+            return next;
+          });
+        }
 
         const elapsedSec = Math.max(
           1,
@@ -296,6 +378,7 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
       id: 'player',
       name: playerName,
       carColor,
+      carModelId: garage.equippedCar,
       progress: progressPct,
       wpm: liveWpm,
       isPlayer: true,
@@ -309,12 +392,37 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
         id: b.id,
         name: b.name,
         carColor: b.carColor,
+        carModelId: b.carModelId,
         progress: b.progress,
         wpm: b.wpm,
         finishRank: b.finishRank,
       })),
     ];
-  }, [playerName, carColor, progressPct, liveWpm, boostActive, stallActive, playerRank, bots]);
+  }, [playerName, carColor, garage.equippedCar, progressPct, liveWpm, boostActive, stallActive, playerRank, bots]);
+
+  const handleBuyCar = (carId: RaceCarId) => {
+    const spec = RACE_CAR_LOOKUP[carId];
+    if (!spec) return;
+    setGarage((prev) => {
+      if (prev.ownedCars.includes(carId) || prev.coins < spec.price) return prev;
+      const next: TurboGarageSave = {
+        coins: prev.coins - spec.price,
+        ownedCars: [...prev.ownedCars, carId],
+        equippedCar: carId,
+      };
+      saveTurboGarage(next);
+      return next;
+    });
+  };
+
+  const handleEquipCar = (carId: RaceCarId) => {
+    setGarage((prev) => {
+      if (!prev.ownedCars.includes(carId)) return prev;
+      const next: TurboGarageSave = { ...prev, equippedCar: carId };
+      saveTurboGarage(next);
+      return next;
+    });
+  };
 
   const currentRank = useMemo(() => {
     if (playerRank) return playerRank;
@@ -325,6 +433,18 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
     phase === 'PLAYING'
       ? Math.min(340, Math.round(liveWpm * 3.1 + (boostActive ? 28 : 0) - (stallActive ? 45 : 0)))
       : 0;
+
+  useEffect(() => {
+    if (phase !== 'PLAYING') {
+      racingAudio.stopEngine();
+    }
+  }, [phase, sfxMuted]);
+
+  const toggleMute = () => {
+    const next = !sfxMuted;
+    setSfxMuted(next);
+    racingAudio.setMuted(next);
+  };
 
   return (
     <section className="space-y-4">
@@ -396,21 +516,75 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
               />
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShopOpen(true)}
+            className="px-3 py-1.5 rounded-lg bg-[#121826] border border-amber-500/45 hover:border-amber-400 text-xs font-semibold text-amber-300 flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <ShoppingBag className="w-3.5 h-3.5 text-[#FB7185]" />
+            <span>Shop</span>
+            <span className="h-3.5 w-px bg-slate-700" />
+            <Coins className="w-3.5 h-3.5 text-amber-400" />
+            <span className="font-mono-tabular text-amber-400">{garage.coins.toLocaleString()}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleMute}
+            title={sfxMuted ? 'Enable race sound effects' : 'Mute race sound effects'}
+            aria-label={sfxMuted ? 'Enable race sound effects' : 'Mute race sound effects'}
+            className="p-1.5 rounded-lg bg-[#121826] border border-slate-800/80 hover:border-slate-600 text-slate-300 hover:text-white transition-colors cursor-pointer"
+          >
+            {sfxMuted ? <VolumeX className="w-4 h-4 text-slate-500" /> : <Volume2 className="w-4 h-4 text-[#FB7185]" />}
+          </button>
         </div>
+      </div>
+
+      {/* Compact 6-Biome Map Selector */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {RACE_MAPS.map((m) => {
+          const active = selectedMap === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setSelectedMap(m.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[#121826] text-white border-slate-500'
+                  : 'bg-[#0B0F17] text-slate-400 border-slate-800/80 hover:text-white hover:border-slate-700'
+              }`}
+            >
+              <span style={{ color: active ? m.accentHex : undefined }}>{MAP_ICONS[m.id]}</span>
+              <span>{m.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Track Canvas with Minimal Center Start Overlay */}
       <div className="relative">
         <RaceTrackCanvas
+          mapId={selectedMap}
           racers={
             bots.length > 0
               ? racers
               : [
-                  { id: 'player', name: playerName, carColor, progress: 0, wpm: 0, isPlayer: true },
+                  {
+                    id: 'player',
+                    name: playerName,
+                    carColor,
+                    carModelId: garage.equippedCar,
+                    progress: 0,
+                    wpm: 0,
+                    isPlayer: true,
+                  },
                   ...buildBots(difficulty, carColor).map((b) => ({
                     id: b.id,
                     name: b.name,
                     carColor: b.carColor,
+                    carModelId: b.carModelId,
                     progress: 0,
                     wpm: 0,
                   })),
@@ -533,26 +707,46 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
       {phase === 'FINISHED' && (
         <div className="surface-card border border-slate-800/80 rounded-xl p-6 space-y-5 animate-pop-in">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5">
-              <Trophy className="w-5 h-5 text-amber-400" />
-              <h2 className="font-display text-2xl font-bold text-white">
-                {playerRank === 1 ? '1st Place' : `Finished #${playerRank}`}
-              </h2>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5">
+                <Trophy className="w-5 h-5 text-amber-400" />
+                <h2 className="font-display text-2xl font-bold text-white">
+                  {playerRank === 1 ? '1st Place' : `Finished #${playerRank}`}
+                </h2>
+              </div>
+              {lastCoinsEarned > 0 ? (
+                <span className="px-3 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 font-mono-tabular text-sm font-bold text-amber-400 flex items-center gap-1.5">
+                  <Coins className="w-4 h-4" />
+                  +{lastCoinsEarned} coins
+                </span>
+              ) : (
+                <span className="text-xs text-slate-500">Finish 1st to earn coins</span>
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => startRace(difficulty)}
-              title="Shortcut: Tab + Enter"
-              className={`px-5 py-2.5 text-sm font-semibold text-white rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer ${
-                tabArmed
-                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 animate-tab-armed'
-                  : 'bg-[#E11D48] hover:bg-[#BE123C]'
-              }`}
-            >
-              <Zap className="w-4 h-4" />
-              {tabArmed ? 'Press Enter' : 'Race Again'}
-            </button>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShopOpen(true)}
+                className="px-4 py-2.5 text-sm font-medium text-amber-300 bg-[#121826] hover:bg-[#1a2234] border border-amber-500/40 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                Car Shop
+              </button>
+              <button
+                type="button"
+                onClick={() => startRace(difficulty)}
+                title="Shortcut: Tab + Enter"
+                className={`px-5 py-2.5 text-sm font-semibold text-white rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                  tabArmed
+                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 animate-tab-armed'
+                    : 'bg-[#E11D48] hover:bg-[#BE123C]'
+                }`}
+              >
+                <Zap className="w-4 h-4" />
+                {tabArmed ? 'Press Enter' : 'Race Again'}
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -574,6 +768,19 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {shopOpen && (
+        <TurboCarShop
+          coins={garage.coins}
+          ownedCars={garage.ownedCars}
+          equippedCar={garage.equippedCar}
+          carColor={carColor}
+          onCarColorChange={onCarColorChange}
+          onBuyCar={handleBuyCar}
+          onEquipCar={handleEquipCar}
+          onClose={() => setShopOpen(false)}
+        />
       )}
     </section>
   );

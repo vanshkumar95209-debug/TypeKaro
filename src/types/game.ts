@@ -1,6 +1,6 @@
 export type AppTab = 'race' | 'arcade' | 'friends' | 'test' | 'learn' | 'leaderboard';
 
-export type GameMode = 'racing' | 'meteor' | 'sprint' | 'runner' | 'siege' | 'test' | 'hindi-test';
+export type GameMode = 'racing' | 'meteor' | 'sprint' | 'runner' | 'siege' | 'highway' | 'test' | 'hindi-test';
 export type FriendGameMode = 'race' | 'tug' | 'bomb';
 export type Difficulty = 'beginner' | 'intermediate' | 'pro';
 export type CarColor = 'crimson' | 'amber' | 'cobalt' | 'emerald' | 'ivory';

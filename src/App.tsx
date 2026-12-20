@@ -1,5 +1,7 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
 import { TurboCircuitGame } from './components/TurboCircuitGame';
+import { DeadHighwayGame } from './components/DeadHighwayGame';
 import { ArcadeHub } from './components/ArcadeHub';
 import { FriendModeArena } from './components/FriendModeArena';
 import { TypingTestLab } from './components/TypingTestLab';
@@ -15,7 +17,7 @@ import type {
 } from './types/game';
 
 type NavSection = 'games' | 'friends' | 'test' | 'hindi-test' | 'gov-exams' | 'notepad';
-type GameSubView = 'racing' | 'arcade';
+type GameSubView = 'racing' | 'highway' | 'arcade';
 
 const LOCAL_UID_KEY = 'apextype_local_uid_v1';
 const LOCAL_NAME_KEY = 'apextype_player_name_v1';
@@ -100,6 +102,31 @@ export default function App() {
     }
     return {};
   });
+
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+    };
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
+
+  const toggleBrowserFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+      } else if (document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore if fullscreen API is unavailable or blocked by iframe policy
+    }
+  };
 
   const handleCarColorChange = (nextColor: CarColor) => {
     setCarColor(nextColor);
@@ -199,10 +226,10 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#0B0F17] text-[#F1F5F9] flex flex-col">
-      {/* Clean 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-800/60">
-        <div className="max-w-[1160px] mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-8">
+    <div className="min-h-dvh w-full bg-[#0B0F17] text-[#F1F5F9] flex flex-col">
+      {/* Fluid Full-Width Top Bar */}
+      <header className="sticky top-0 z-30 w-full bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-800/60">
+        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 h-15 flex items-center justify-between gap-6">
           <button
             type="button"
             onClick={() => setActiveNav('games')}
@@ -229,6 +256,23 @@ export default function App() {
           </nav>
 
           <div className="shrink-0 flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={toggleBrowserFullscreen}
+              className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border bg-[#121826] border-slate-800/80 text-slate-300 hover:text-white hover:border-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={isBrowserFullscreen ? 'Exit full screen' : 'Enter full screen'}
+              title={isBrowserFullscreen ? 'Exit Full Screen (Esc)' : 'Full Screen'}
+            >
+              {isBrowserFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden lg:inline">
+                {isBrowserFullscreen ? 'Exit Full' : 'Full Screen'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -258,13 +302,13 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content */}
+      {/* Fluid Full-Width Main Content */}
       <main
         key={`${activeNav}-${gameSubView}`}
-        className={`flex-1 w-full mx-auto space-y-5 animate-view-enter ${
+        className={`flex-1 w-full space-y-5 animate-view-enter ${
           activeNav === 'notepad'
-            ? 'max-w-none px-3 sm:px-5 lg:px-7 py-4'
-            : 'max-w-[1160px] px-4 sm:px-6 py-7'
+            ? 'px-3 sm:px-5 lg:px-8 py-4'
+            : 'px-4 sm:px-6 lg:px-8 xl:px-10 py-6'
         }`}
       >
         {activeNav === 'games' && (
@@ -280,6 +324,17 @@ export default function App() {
                 }`}
               >
                 Turbo Circuit
+              </button>
+              <button
+                type="button"
+                onClick={() => setGameSubView('highway')}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  gameSubView === 'highway'
+                    ? 'bg-[#E11D48] text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Dead Highway
               </button>
               <button
                 type="button"
@@ -311,6 +366,10 @@ export default function App() {
             onCarColorChange={handleCarColorChange}
             onRaceComplete={(res) => recordRun('racing', res)}
           />
+        )}
+
+        {activeNav === 'games' && gameSubView === 'highway' && (
+          <DeadHighwayGame onGameComplete={(res) => recordRun('highway', res)} />
         )}
 
         {activeNav === 'games' && gameSubView === 'arcade' && (

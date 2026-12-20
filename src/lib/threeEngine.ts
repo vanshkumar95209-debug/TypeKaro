@@ -516,43 +516,71 @@ export function buildSportsCar3D(
     group.add(endplate);
   }
 
-  // 9. Headlights & rear LED light bar
+  // 9. Headlights, aero hood scoop, wing mirrors, rear diffuser fins & LED light bar
   for (const side of [-1, 1]) {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 0.12), headlightMat);
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.11, 0.14), headlightMat);
     hl.position.set(side * 0.56, 0.54, -2.22);
     group.add(hl);
+
+    // Sculpted wing mirrors
+    const mirrorStem = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.08), carbonMat);
+    mirrorStem.position.set(side * 0.84, 0.86, -0.45);
+    const mirrorCap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.14), bodyMat);
+    mirrorCap.position.set(side * 0.94, 0.89, -0.46);
+    group.add(mirrorStem, mirrorCap);
+
+    // Side air intake scoop accents
+    const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.52), carbonMat);
+    scoop.position.set(side * 1.07, 0.5, 0.35);
+    group.add(scoop);
+
+    // Rear aero diffuser fins
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.32), carbonMat);
+    fin.position.set(side * 0.65, 0.26, 1.94);
+    group.add(fin);
   }
 
-  const tailLight = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.11, 0.08), brakeBar);
+  // Hood aero vent
+  const hoodVent = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.05, 0.44), carbonMat);
+  hoodVent.position.set(0, 0.68, -1.24);
+  hoodVent.rotation.x = 0.08;
+  group.add(hoodVent);
+
+  const roofScoop = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.11, 0.58), carbonMat);
+  roofScoop.position.set(0, 1.21, 0.32);
+  group.add(roofScoop);
+
+  const tailLight = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.11, 0.08), brakeBar);
   tailLight.position.set(0, 0.64, 1.9);
   group.add(tailLight);
 
   // 10. Dual twin-exhaust tips + animated nitro flame cones
   const flames: THREE.Mesh[] = [];
-  const flameGeo = new THREE.ConeGeometry(0.16, 1.35, 10);
+  const flameGeo = new THREE.ConeGeometry(0.17, 1.5, 12);
   flameGeo.rotateX(Math.PI / 2);
   const flameMat = new THREE.MeshBasicMaterial({
     color: 0xf59e0b,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.92,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
 
   for (const side of [-0.42, 0.42]) {
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.28, 12), rimMat);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.3, 14), rimMat);
     pipe.rotation.x = Math.PI / 2;
     pipe.position.set(side, 0.34, 1.98);
     group.add(pipe);
 
     const flame = new THREE.Mesh(flameGeo, flameMat);
-    flame.position.set(side, 0.34, 2.75);
+    flame.position.set(side, 0.34, 2.82);
     flame.scale.set(0.001, 0.001, 0.001);
     group.add(flame);
     flames.push(flame);
   }
 
-  // 11. 4 Multi-part rotating wheels (tire + alloy hub + center cap)
+  // 11. 4 Multi-part rotating wheels (tire + alloy hub + center cap + brake caliper)
+  const caliperMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, metalness: 0.4, roughness: 0.35 });
   const wheels: THREE.Object3D[] = [];
   const wheelPositions: [number, number, number][] = [
     [-0.98, 0.34, -1.26],
@@ -567,23 +595,31 @@ export function buildSportsCar3D(
     const radius = idx >= 2 ? 0.36 : 0.34;
     const width = idx >= 2 ? 0.32 : 0.28;
 
-    const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 16), tireMat);
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 20), tireMat);
     tire.rotation.z = Math.PI / 2;
     tire.castShadow = true;
     wPivot.add(tire);
 
     const rim = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.62, radius * 0.62, width + 0.02, 10),
+      new THREE.CylinderGeometry(radius * 0.64, radius * 0.64, width + 0.02, 12),
       rimMat
     );
     rim.rotation.z = Math.PI / 2;
     wPivot.add(rim);
 
-    // Spoke cross bar so spinning motion is clearly visible!
-    const spoke = new THREE.Mesh(new THREE.BoxGeometry(width + 0.04, radius * 1.15, 0.07), trimMat);
-    wPivot.add(spoke);
+    // 5-spoke racing alloys so wheel rotation pops clearly!
+    for (let sp = 0; sp < 3; sp++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(width + 0.04, radius * 1.18, 0.065), trimMat);
+      spoke.rotation.x = (sp / 3) * Math.PI;
+      wPivot.add(spoke);
+    }
 
+    // Subtle glowing brake caliper tucked inside wheel
+    const caliper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.72, radius * 0.42, radius * 0.35), caliperMat);
+    caliper.position.set(0, radius * 0.25, radius * 0.16);
     group.add(wPivot);
+    caliper.position.set(wx, wy + radius * 0.22, wz - 0.02);
+    group.add(caliper);
     wheels.push(wPivot);
   });
 

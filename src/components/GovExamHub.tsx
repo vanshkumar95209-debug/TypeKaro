@@ -601,7 +601,7 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
 
       {/* Stage 2: Pre-Test Exam Instructions Briefing */}
       {stage === 'INSTRUCTIONS' && (
-        <div className="max-w-3xl mx-auto surface-card border border-slate-800/80 rounded-xl p-6 sm:p-7 space-y-6 animate-pop-in">
+        <div className="w-full max-w-6xl mx-auto surface-card border border-slate-800/80 rounded-xl p-6 sm:p-8 space-y-6 animate-pop-in">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"

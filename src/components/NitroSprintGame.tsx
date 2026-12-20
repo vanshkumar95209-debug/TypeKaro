@@ -492,7 +492,7 @@ export const NitroSprintGame: React.FC<NitroSprintGameProps> = ({
 
       {/* 3D Nitro Hyper-Tunnel Stage */}
       <div className="relative rounded-xl overflow-hidden border border-slate-800/90 shadow-[0_12px_36px_rgba(0,0,0,0.45)]">
-        <div ref={mountRef} className="w-full h-[230px] block bg-[#050811]" />
+        <div ref={mountRef} className="w-full h-[230px] sm:h-[280px] lg:h-[clamp(300px,44vh,480px)] block bg-[#050811]" />
 
         {phase === 'TITLE_MENU' && (
           <div className="absolute inset-0 bg-[#070B16]/70 flex flex-col items-center justify-center p-6 text-center space-y-4">
