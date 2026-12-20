@@ -1,12 +1,11 @@
 import React, { useCallback, useState } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
 import { TurboCircuitGame } from './components/TurboCircuitGame';
 import { ArcadeHub } from './components/ArcadeHub';
 import { FriendModeArena } from './components/FriendModeArena';
 import { TypingTestLab } from './components/TypingTestLab';
 import { HindiTypingTestLab } from './components/HindiTypingTestLab';
 import { GovExamHub } from './components/GovExamHub';
-import { soundEngine } from './lib/sound';
+import { NotepadView } from './components/NotepadView';
 import type {
   CarColor,
   Difficulty,
@@ -15,7 +14,7 @@ import type {
   TestResultRecord,
 } from './types/game';
 
-type NavSection = 'games' | 'friends' | 'test' | 'hindi-test' | 'gov-exams';
+type NavSection = 'games' | 'friends' | 'test' | 'hindi-test' | 'gov-exams' | 'notepad';
 type GameSubView = 'racing' | 'arcade';
 
 const LOCAL_UID_KEY = 'apextype_local_uid_v1';
@@ -101,8 +100,6 @@ export default function App() {
     }
     return {};
   });
-
-  const [muted, setMuted] = useState(() => soundEngine.isMuted());
 
   const handleCarColorChange = (nextColor: CarColor) => {
     setCarColor(nextColor);
@@ -192,18 +189,13 @@ export default function App() {
     }
   }, []);
 
-  const toggleMute = () => {
-    const next = !muted;
-    setMuted(next);
-    soundEngine.setMuted(next);
-  };
-
   const navItems: { id: NavSection; label: string }[] = [
     { id: 'games', label: 'Games' },
     { id: 'friends', label: 'Friends' },
     { id: 'test', label: 'Typing Test' },
     { id: 'hindi-test', label: 'Hindi Test' },
     { id: 'gov-exams', label: 'Gov Exams' },
+    { id: 'notepad', label: 'Notepad' },
   ];
 
   return (
@@ -239,22 +231,6 @@ export default function App() {
           <div className="shrink-0 flex items-center gap-2.5">
             <button
               type="button"
-              onClick={toggleMute}
-              className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                muted
-                  ? 'bg-[#121826] border-rose-500/40 text-rose-400 hover:text-rose-300'
-                  : 'bg-[#121826] border-slate-800/80 text-slate-300 hover:text-white hover:border-slate-700'
-              }`}
-              aria-label={muted ? 'Unmute typing sound' : 'Mute typing sound'}
-              aria-pressed={muted}
-              title={muted ? 'Sound Muted — Click to Unmute' : 'Sound On — Click to Mute'}
-            >
-              {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{muted ? 'Muted' : 'Sound'}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => {
                 setActiveNav('games');
                 setGameSubView('racing');
@@ -285,7 +261,11 @@ export default function App() {
       {/* Main Content */}
       <main
         key={`${activeNav}-${gameSubView}`}
-        className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-6 py-7 space-y-5 animate-view-enter"
+        className={`flex-1 w-full mx-auto space-y-5 animate-view-enter ${
+          activeNav === 'notepad'
+            ? 'max-w-none px-3 sm:px-5 lg:px-7 py-4'
+            : 'max-w-[1160px] px-4 sm:px-6 py-7'
+        }`}
       >
         {activeNav === 'games' && (
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -368,6 +348,8 @@ export default function App() {
             onRecordRun={(res) => recordRun('test', res)}
           />
         )}
+
+        {activeNav === 'notepad' && <NotepadView />}
       </main>
     </div>
   );

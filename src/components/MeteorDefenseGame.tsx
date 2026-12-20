@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Crosshair, RotateCcw, Shield } from 'lucide-react';
 import { createFreshWordQueue, METEOR_WORDS } from '../data/typingContent';
-import { soundEngine } from '../lib/sound';
 import { useTabEnterRestart } from '../lib/useTabEnterRestart';
 import {
   buildDefenseTurret3D,
@@ -212,7 +211,6 @@ export const MeteorDefenseGame: React.FC<MeteorDefenseGameProps> = ({
     setAccuracy(100);
     phaseRef.current = 'PLAYING';
     setPhase('PLAYING');
-    soundEngine.playCountdown(true);
   }, [clearSceneEntities]);
 
   const { tabArmed } = useTabEnterRestart(startGame, phase !== 'TITLE_MENU');
@@ -265,7 +263,6 @@ export const MeteorDefenseGame: React.FC<MeteorDefenseGameProps> = ({
         target.typed += 1;
         correctCharsRef.current += 1;
         turretRecoilRef.current = 1;
-        soundEngine.playLaser();
 
         if (scene) {
           // Spawn 3D plasma bolt from orbital turret (0, -4.6, 2) to meteor
@@ -335,7 +332,6 @@ export const MeteorDefenseGame: React.FC<MeteorDefenseGameProps> = ({
           setCombo(comboRef.current);
           setDestroyed(destroyedRef.current);
           setWave(waveRef.current);
-          soundEngine.playWordBoost();
         }
 
         syncLabels();
@@ -343,7 +339,6 @@ export const MeteorDefenseGame: React.FC<MeteorDefenseGameProps> = ({
         errorCharsRef.current += 1;
         comboRef.current = 0;
         setCombo(0);
-        soundEngine.playError();
       }
 
       const elapsedMin = Math.max((Date.now() - startedAtRef.current) / 60000, 1 / 60);
@@ -602,7 +597,6 @@ export const MeteorDefenseGame: React.FC<MeteorDefenseGameProps> = ({
 
             setShield(shieldRef.current);
             setCombo(0);
-            soundEngine.playError();
             if (shieldRef.current <= 0) {
               finishGame();
             }

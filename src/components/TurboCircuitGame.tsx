@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Flag, RotateCcw, Trophy, Zap } from 'lucide-react';
 import { RaceTrackCanvas, type TrackRacer } from './RaceTrackCanvas';
 import { pickFreshRacePassage } from '../data/typingContent';
-import { soundEngine } from '../lib/sound';
 import { useTabEnterRestart } from '../lib/useTabEnterRestart';
 import { CAR_PALETTES, type CarColor, type Difficulty } from '../types/game';
 
@@ -127,7 +126,6 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
       setBots(buildBots(selectedDiff, carColor));
       setCountdown(3);
       setPhase('COUNTDOWN');
-      soundEngine.playCountdown(false);
     },
     [buildBots, carColor, difficulty]
   );
@@ -145,11 +143,9 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
           window.clearInterval(timer);
           startTimeRef.current = Date.now();
           setPhase('PLAYING');
-          soundEngine.playCountdown(true);
           window.setTimeout(() => inputRef.current?.focus(), 40);
           return 0;
         }
-        soundEngine.playCountdown(false);
         return prev - 1;
       });
     }, 850);
@@ -230,14 +226,12 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
         setHasError(true);
         setStreakWords(0);
         setLiveAccuracy(Math.max(0, Math.round(((nextTotal - nextErrors) / nextTotal) * 100)));
-        soundEngine.playError();
         triggerStall();
         setCurrentInput(val);
         return;
       } else {
         setHasError(false);
         setLiveAccuracy(Math.max(0, Math.round(((nextTotal - errorCount) / nextTotal) * 100)));
-        soundEngine.playKeyClick(streakWords);
       }
     } else {
       const expectedPrefix = isLastWord ? targetWord : `${targetWord} `;
@@ -251,7 +245,6 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
       setCurrentInput('');
       setHasError(false);
       setStreakWords((s) => s + 1);
-      soundEngine.playWordBoost();
       triggerBoost();
 
       if (nextIndex >= words.length) {
@@ -259,7 +252,6 @@ export const TurboCircuitGame: React.FC<TurboCircuitGameProps> = ({
         const finalRank = finishedCountRef.current;
         setPlayerRank(finalRank);
         setPhase('FINISHED');
-        soundEngine.playVictory();
 
         const elapsedSec = Math.max(
           1,

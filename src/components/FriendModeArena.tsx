@@ -32,7 +32,6 @@ import {
   updateRoomConfig,
   type CloudFriendRoom,
 } from '../lib/friendRooms';
-import { soundEngine } from '../lib/sound';
 import { useTabEnterRestart } from '../lib/useTabEnterRestart';
 import {
   CAR_PALETTES,
@@ -192,7 +191,7 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
     return Math.max(0, cloudRoom.bombDeadlineMs - nowMs);
   }, [cloudRoom, nowMs]);
 
-  // Audio & local reset effects on room state transitions
+  // Local reset effects on room state transitions
   useEffect(() => {
     if (!cloudRoom) return;
 
@@ -208,20 +207,13 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
       setBombInput('');
     }
     if (cloudRoom.status === 'RACING' && prevStatusRef.current !== 'RACING') {
-      soundEngine.playCountdown(true);
       window.setTimeout(() => inputRef.current?.focus(), 40);
-    }
-    if (cloudRoom.status === 'FINISHED' && prevStatusRef.current !== 'FINISHED') {
-      soundEngine.playVictory();
     }
     prevStatusRef.current = cloudRoom.status;
   }, [cloudRoom]);
 
-  // Countdown tick sound
+  // Keep countdown ref synced
   useEffect(() => {
-    if (cloudRoom?.status === 'COUNTDOWN' && countdownNum > 0 && countdownNum !== prevCountdownRef.current) {
-      soundEngine.playCountdown(false);
-    }
     prevCountdownRef.current = countdownNum;
   }, [cloudRoom?.status, countdownNum]);
 
@@ -232,11 +224,8 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
     if (cloudRoom.bombRound !== prevBombRoundRef.current) {
       if (prevBombRoundRef.current > 0 && cloudRoom.bombRound > prevBombRoundRef.current) {
         if (cloudRoom.bombLastBoomName && cloudRoom.bombLastBoomName !== prevBoomNameRef.current) {
-          soundEngine.playError();
           setBoomFlash(true);
           window.setTimeout(() => setBoomFlash(false), 550);
-        } else {
-          soundEngine.playWordBoost();
         }
       }
       prevBombRoundRef.current = cloudRoom.bombRound;
@@ -412,12 +401,10 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
         nextErrors += 1;
         setErrorsCount(nextErrors);
         setHasError(true);
-        soundEngine.playError();
         setCurrentInput(val);
         return;
       } else {
         setHasError(false);
-        soundEngine.playKeyClick();
       }
     } else {
       setHasError(!expectedPrefix.startsWith(val));
@@ -431,7 +418,6 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
       setHasError(false);
       setBoostActive(true);
       window.setTimeout(() => setBoostActive(false), 380);
-      soundEngine.playWordBoost();
 
       const completedChars = words.slice(0, nextIndex).join(' ').length;
       const progress = Math.min(100, (completedChars / Math.max(1, cloudRoom.passage.length)) * 100);
@@ -448,7 +434,6 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
         accuracy,
         finished,
       }).catch(() => {});
-      if (finished) soundEngine.playVictory();
       return;
     }
 
@@ -495,12 +480,10 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
         setErrorsCount(nextErrors);
         setHasError(true);
         setTugStreak(0);
-        soundEngine.playError();
         setCurrentInput(val);
         return;
       } else {
         setHasError(false);
-        soundEngine.playKeyClick(tugStreak);
       }
     } else {
       setHasError(!activeWord.startsWith(val.trimEnd()));
@@ -512,7 +495,6 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
       setTugWordIdx((idx) => idx + 1);
       setCurrentInput('');
       setHasError(false);
-      soundEngine.playWordBoost();
 
       const elapsedMin = Math.max((Date.now() - (cloudRoom.startedAtMs || Date.now())) / 60000, 1 / 60);
       const correctChars = Math.max(0, nextTotal - nextErrors);
@@ -548,10 +530,8 @@ export const FriendModeArena: React.FC<FriendModeArenaProps> = ({
     if (val.length > bombInput.length) {
       if (!target.toLowerCase().startsWith(val.toLowerCase())) {
         setHasError(true);
-        soundEngine.playError();
       } else {
         setHasError(false);
-        soundEngine.playKeyClick();
       }
     } else {
       setHasError(!target.toLowerCase().startsWith(val.toLowerCase()));

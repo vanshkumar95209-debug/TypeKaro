@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Heart, RotateCcw, Wind } from 'lucide-react';
 import { createFreshWordQueue, TEST_WORDS } from '../data/typingContent';
-import { soundEngine } from '../lib/sound';
 import {
   buildRunner3D,
   createContactShadowTexture,
@@ -400,7 +399,6 @@ export const SkylineRunnerGame: React.FC<SkylineRunnerGameProps> = ({
       setDamageFlash(false);
       phaseRef.current = 'PLAYING';
       setPhase('PLAYING');
-      soundEngine.playCountdown(true);
     },
     [clearWorldEntities, difficulty]
   );
@@ -426,7 +424,6 @@ export const SkylineRunnerGame: React.FC<SkylineRunnerGameProps> = ({
       if (active.word[active.typed] === ch) {
         active.typed += 1;
         correctCharsRef.current += 1;
-        soundEngine.playKeyClick(comboRef.current);
 
         if (active.typed >= active.word.length) {
           active.cleared = true;
@@ -438,7 +435,6 @@ export const SkylineRunnerGame: React.FC<SkylineRunnerGameProps> = ({
           scoreRef.current += active.word.length * 30 * mult;
           setScore(scoreRef.current);
           setCombo(comboRef.current);
-          soundEngine.playWordBoost();
           spawnClearEffects(active.z);
         }
         syncLabels();
@@ -446,7 +442,6 @@ export const SkylineRunnerGame: React.FC<SkylineRunnerGameProps> = ({
         errorCharsRef.current += 1;
         comboRef.current = 0;
         setCombo(0);
-        soundEngine.playError();
       }
 
       const elapsedMin = Math.max((Date.now() - startedAtRef.current) / 60000, 1 / 60);
@@ -808,7 +803,6 @@ export const SkylineRunnerGame: React.FC<SkylineRunnerGameProps> = ({
             setCombo(0);
             setDamageFlash(true);
             window.setTimeout(() => setDamageFlash(false), 320);
-            soundEngine.playError();
             labelsDirty = true;
             if (heartsRef.current <= 0) {
               finishGame();

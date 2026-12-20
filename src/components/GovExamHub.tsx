@@ -707,7 +707,7 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
             <div className="flex items-center gap-2 text-xs text-amber-300">
               <EyeOff className="w-4 h-4 shrink-0" />
               <span>
-                Strict Exam Mode · Live errors, stats &amp; sound stay off until time ends
+                Strict Exam Mode · Live errors &amp; stats stay off until time ends
               </span>
             </div>
 
@@ -755,7 +755,7 @@ export const GovExamHub: React.FC<GovExamHubProps> = ({
               </div>
               <span className="text-xs font-sans text-amber-300/90 flex items-center gap-1.5">
                 <EyeOff className="w-3.5 h-3.5" />
-                Exam Mode · Sound Off
+                Exam Mode · Live stats hidden
               </span>
             </div>
 

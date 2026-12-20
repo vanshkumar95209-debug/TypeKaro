@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BarChart3, EyeOff, RotateCcw, Trash2 } from 'lucide-react';
 import { generateTestText } from '../data/typingContent';
 import { evaluateFinalExam } from '../lib/examAccuracy';
-import { soundEngine } from '../lib/sound';
 import { useTabEnterRestart } from '../lib/useTabEnterRestart';
 import type { Difficulty, TestContentOptions, TestResultRecord } from '../types/game';
 
@@ -176,9 +175,6 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
       if (finishedRef.current) return;
       finishedRef.current = true;
       setStatus('FINISHED');
-      if (!examMode) {
-        soundEngine.playVictory();
-      }
 
       const mins = Math.max(actualElapsedSec / 60, 1 / 60);
       const baseMetrics = computeMetrics(
@@ -284,11 +280,6 @@ export const TypingTestLab: React.FC<TypingTestLabProps> = ({
         secErrorsRef.current += 1;
         const keyLabel = expectedChar === ' ' ? 'Space' : expectedChar;
         setMistakeMap((prev) => ({ ...prev, [keyLabel]: (prev[keyLabel] || 0) + 1 }));
-        if (!examMode) {
-          soundEngine.playError();
-        }
-      } else if (!examMode) {
-        soundEngine.playKeyClick();
       }
     }
 

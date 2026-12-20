@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Crosshair, RotateCcw, Shield, Zap } from 'lucide-react';
 import { createFreshWordQueue, METEOR_WORDS, TEST_WORDS } from '../data/typingContent';
-import { soundEngine } from '../lib/sound';
 import { useTabEnterRestart } from '../lib/useTabEnterRestart';
 import {
   buildDefenseTurret3D,
@@ -230,7 +229,6 @@ export const ZombieSiegeGame: React.FC<ZombieSiegeGameProps> = ({
     setAccuracy(100);
     phaseRef.current = 'PLAYING';
     setPhase('PLAYING');
-    soundEngine.playCountdown(true);
   }, [buildFreshDeck, clearEntities]);
 
   const { tabArmed } = useTabEnterRestart(startGame, phase !== 'TITLE_MENU');
@@ -277,7 +275,6 @@ export const ZombieSiegeGame: React.FC<ZombieSiegeGameProps> = ({
         target.x += 0.36; // tactile 3D knockback
         correctCharsRef.current += 1;
         turretRecoilRef.current = 1;
-        soundEngine.playLaser();
 
         if (scene) {
           const end = new THREE.Vector3(target.x, 1.35, target.z);
@@ -335,12 +332,9 @@ export const ZombieSiegeGame: React.FC<ZombieSiegeGameProps> = ({
           if (empChargeRef.current >= 10) {
             empChargeRef.current = 0;
             empWaveRef.current = 1;
-            soundEngine.playVictory();
             zombiesRef.current.forEach((z) => {
               z.x = Math.min(SPAWN_X, z.x + 5.5);
             });
-          } else {
-            soundEngine.playWordBoost();
           }
 
           setScore(scoreRef.current);
@@ -352,7 +346,6 @@ export const ZombieSiegeGame: React.FC<ZombieSiegeGameProps> = ({
         syncLabels();
       } else {
         errorCharsRef.current += 1;
-        soundEngine.playError();
       }
 
       const elapsedMin = Math.max((Date.now() - startedAtRef.current) / 60000, 1 / 60);
@@ -633,7 +626,6 @@ export const ZombieSiegeGame: React.FC<ZombieSiegeGameProps> = ({
             wallHpRef.current = Math.max(0, wallHpRef.current - (z.isBrute ? 25 : 15));
             shakeRef.current = 0.65;
             setWallHp(wallHpRef.current);
-            soundEngine.playError();
             if (wallHpRef.current <= 0) finishGame();
           } else {
             remaining.push(z);

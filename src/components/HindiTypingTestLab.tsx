@@ -10,7 +10,6 @@ import {
   REMINGTON_KEYMAP,
 } from '../data/hindiTypingContent';
 import { evaluateFinalExam } from '../lib/examAccuracy';
-import { soundEngine } from '../lib/sound';
 import { useTabEnterRestart } from '../lib/useTabEnterRestart';
 import type {
   Difficulty,
@@ -202,9 +201,6 @@ export const HindiTypingTestLab: React.FC<HindiTypingTestLabProps> = ({
       if (finishedRef.current) return;
       finishedRef.current = true;
       setStatus('FINISHED');
-      if (!examMode) {
-        soundEngine.playVictory();
-      }
 
       const mins = Math.max(actualElapsedSec / 60, 1 / 60);
       const baseMetrics = computeHindiMetrics(
@@ -309,11 +305,6 @@ export const HindiTypingTestLab: React.FC<HindiTypingTestLabProps> = ({
         const wordIdx = nextVal.split(' ').length - 1;
         const weakLabel = targetWords[wordIdx] || (expectedChar === ' ' ? 'Space' : expectedChar);
         setMistakeMap((prev) => ({ ...prev, [weakLabel]: (prev[weakLabel] || 0) + 1 }));
-        if (!examMode) {
-          soundEngine.playError();
-        }
-      } else if (!examMode) {
-        soundEngine.playKeyClick();
       }
     }
 
@@ -364,9 +355,6 @@ export const HindiTypingTestLab: React.FC<HindiTypingTestLabProps> = ({
     if (layout === 'remington' && e.key === 'f') {
       e.preventDefault();
       setPendingChhotiI(true);
-      if (!examMode) {
-        soundEngine.playKeyClick();
-      }
       return;
     }
 

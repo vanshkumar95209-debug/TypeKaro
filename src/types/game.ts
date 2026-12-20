@@ -216,3 +216,20 @@ export interface GovExamAttempt {
   completedAtMs: number;
 }
 
+export type NotepadLanguageMode = 'english' | 'inscript' | 'remington' | 'system';
+
+export interface SavedNote {
+  id: string;
+  title: string;
+  mode: NotepadLanguageMode;
+  locked: boolean;
+  content?: string;
+  encrypted?: {
+    ciphertext: string;
+    iv: string;
+    salt: string;
+  };
+  wordCount: number;
+  charCount: number;
+  updatedAtMs: number;
+}

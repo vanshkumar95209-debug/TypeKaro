@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Flame, RotateCcw, Timer } from 'lucide-react';
 import { createFreshWordQueue, SPRINT_WORDS } from '../data/typingContent';
-import { soundEngine } from '../lib/sound';
 import {
   buildSportsCar3D,
   createAsphaltTrackTexture,
@@ -82,7 +81,6 @@ export const NitroSprintGame: React.FC<NitroSprintGameProps> = ({
       setPulseBoost(false);
       startedAtRef.current = Date.now();
       setPhase('PLAYING');
-      soundEngine.playCountdown(true);
       window.setTimeout(() => inputRef.current?.focus(), 40);
     },
     [buildQueue, difficulty]
@@ -102,7 +100,6 @@ export const NitroSprintGame: React.FC<NitroSprintGameProps> = ({
           if (!finishedRef.current) {
             finishedRef.current = true;
             setPhase('FINISHED');
-            soundEngine.playVictory();
             const elapsedSec = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
             const s = statsRef.current;
             const correctChars = Math.max(0, s.totalChars - s.errors);
@@ -403,11 +400,9 @@ export const NitroSprintGame: React.FC<NitroSprintGameProps> = ({
       if (!activeWord.startsWith(trimmed)) {
         setErrors((er) => er + 1);
         setStreak(0);
-        soundEngine.playError();
         setInput(val);
         return;
       }
-      soundEngine.playKeyClick(streak);
     }
 
     if (val === activeWord || val === `${activeWord} `) {
@@ -420,7 +415,6 @@ export const NitroSprintGame: React.FC<NitroSprintGameProps> = ({
       setPulseBoost(true);
       boostTriggerRef.current = 1;
       window.setTimeout(() => setPulseBoost(false), 200);
-      soundEngine.playWordBoost();
 
       if (nextStreak > 0 && nextStreak % 8 === 0) {
         setTimeLeft((t) => Math.min(90, t + 3));
